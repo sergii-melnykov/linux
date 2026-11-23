@@ -1,0 +1,13 @@
+# Global dev tooling for Kubernetes local development (mise).
+# Keep [tools] in sync with parsing-platform/mise.toml (tools section only).
+# Installed to ~/.config/mise/config.toml by scripts/setup/10_mise.sh
+
+[tools]
+node = "lts"
+pnpm = "latest"
+yarn = "1.22.22"
+tilt = "0.36.0"
+ctlptl = "0.9.6"
+kubectl = "1.37.2"
+helm = "4.3.1"
+minikube = "1.39.0"

@@ -4,7 +4,7 @@ set -e
 echo "📦 Installing local Docker Registry + Web UI (systemd)..."
 
 # This registry is a generic, app-agnostic build cache for anything on this
-# host that needs to push/pull images (Kubernetes clusters, Skaffold, plain
+# host that needs to push/pull images (Kubernetes clusters, Tilt/mise, plain
 # docker push/pull, etc). It has no knowledge of any specific project.
 
 REGISTRY_PORT="${REGISTRY_PORT:-5000}"
@@ -207,7 +207,7 @@ echo ""
 echo "📁 Data: ${REGISTRY_DATA_DIR}/"
 echo ""
 echo "📝 This registry is independent of any single project. Any tool on this"
-echo "   host (docker push/pull, Skaffold, k3s, etc.) can use it via:"
+echo "   host (docker push/pull, Tilt/mise, k3s, etc.) can use it via:"
 echo "   ${REGISTRY_HOST}/<image>:<tag>"
 echo ""
 echo "   For k3s, run: sudo hostkit cluster up"

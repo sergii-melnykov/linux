@@ -12,7 +12,7 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 ### Development Tools
 
 - **Git** - Version control with user configuration
-- **Node.js** - Via NVM (Node Version Manager) with latest LTS
+- **Node.js** - Via **mise** (Node LTS, pnpm, yarn); see `config/mise-global.toml` and `10_mise.sh`
 - **Python** - Python 3 and pip package manager
 - **VS Code** - Microsoft's code editor
 
@@ -22,7 +22,7 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 - **kubectl** - Kubernetes command-line tool
 - **Helm** - Kubernetes package manager (Helm 4 from Fedora repos)
 - **Minikube** - Local Kubernetes cluster (dev)
-- **Skaffold** - Kubernetes development workflow tool
+- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Tilt**, **ctlptl**, and pinned **kubectl** / **Helm** / **Minikube** for local K8s dev (keep K8s pins in sync with [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml) `[tools]`)
 - **k3s** - Lightweight Kubernetes binary for home-server production (`27_k3s.sh` installs only; `hostkit cluster up` starts the cluster)
 - **mkcert** - Local TLS CA for `*.local` ingress hostnames
 - **Docker Registry** - Local, app-agnostic image registry (systemd, port 5000, Web UI on port 5080, auto-starts on boot)
@@ -35,7 +35,7 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 `28_registry.sh` installs a standalone `registry:2` container as a systemd service, plus a
 [Joxit Docker Registry UI](https://github.com/Joxit/docker-registry-ui) container for browsing
 images in the browser. It belongs to no specific project - any tool on this host
-(`docker push`/`pull`, Skaffold, k3s, Minikube, ...) can use it at `localhost:5000`.
+(`docker push`/`pull`, Tilt/mise, k3s, Minikube, ...) can use it at `localhost:5000`.
 
 - Data persisted at `/var/lib/docker-registry/`
 - Auto-starts on boot via `docker-registry.service` and `docker-registry-ui.service`
@@ -55,7 +55,7 @@ xdg-open http://localhost:5080   # or open in browser manually
 
 #### Kubernetes Deployment (home-server prod)
 
-These scripts install **client tools and host prerequisites** (k3s binary, Skaffold, Helm, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. App deploys (e.g. [app-skeleton/deploy-prod.sh](https://github.com/sergii-melnykov/app-skeleton)) assume that cluster is up. The local registry is provisioned separately and is not app-specific.
+These scripts install **client tools and host prerequisites** (k3s binary, mise + Tilt stack, Helm, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. App deploys (e.g. [app-skeleton/deploy-prod.sh](https://github.com/sergii-melnykov/app-skeleton)) assume that cluster is up. The local registry is provisioned separately and is not app-specific.
 
 | Script | What it does |
 |--------|--------------|
@@ -216,6 +216,17 @@ cd linux/fedora
 sudo bash setup.sh
 ```
 
+### Upgrade container / K8s toolchain
+
+After initial setup, bump Docker, kubectl, Minikube, mise (global dev tools), Helm (+ `diff` plugin), helmfile, and k3s to the latest stable release:
+
+```bash
+cd linux/fedora
+sudo bash scripts/update-k8s-toolchain.sh
+```
+
+k3s binary is upgraded but the service is not restarted; run `sudo systemctl restart k3s` when you are ready. Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
+
 ---
 
 ## 📋 Script Execution Order
@@ -226,30 +237,29 @@ The scripts in `scripts/setup/` run in numerical order (00-31, skipping 29). The
 2. **01_rpm_fusion.sh** - Third-party repositories
 3. **02_tools.sh** - wget, unzip, xclip, jq, yq
 4. **03_git.sh** - Version control
-5. **04_nodejs.sh** - Node.js via NVM
-6. **05_python.sh** - Python environment
-7. **06_vscode.sh** - Code editor
-8. **07_ssh.sh** - SSH setup
-9. **09_chrome.sh** - Web browser
-10. **11_skaffold.sh** - Kubernetes dev tool
-11. **12_docker.sh** - Container runtime
-12. **13_kubectl.sh** - Kubernetes CLI
-13. **14_minikube.sh** - Local Kubernetes (dev)
-14. **15_gnome_extensions.sh** - Desktop extensions
-15. **16_viber.sh** - Messaging app
-16. **17_telegram.sh** - Messaging app
-17. **18_nvidia_drivers.sh** - GPU drivers (auto-detects NVIDIA)
-18. **19_gpu_app_config.sh** - GPU application preferences
-19. **21_helm.sh** - Helm package manager
-20. **22_terminal.sh** - Terminal customization
-21. **23_wireshark.sh** - Network analyzer
-22. **24_rtk.sh** - RTK tooling
-23. **25_qdrant.sh** - Vector database with GPU-accelerated FastEmbed embeddings
-24. **26_mkcert.sh** - Local TLS CA for production ingress
-25. **27_k3s.sh** - k3s binary + host prep for home-server cluster
-26. **28_registry.sh** - Local Docker registry + Web UI (systemd, auto-starts on boot)
-27. **30_hostkit.sh** - hostkit CLI (cluster, TLS, exposure)
-28. **31_cloudflared.sh** - Cloudflare Tunnel client
+5. **05_python.sh** - Python environment
+6. **06_vscode.sh** - Code editor
+7. **07_ssh.sh** - SSH setup
+8. **09_chrome.sh** - Web browser
+9. **10_mise.sh** - mise + Node LTS / pnpm / yarn and global K8s dev tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml`
+10. **12_docker.sh** - Container runtime
+11. **13_kubectl.sh** - Kubernetes CLI
+12. **14_minikube.sh** - Local Kubernetes (dev)
+13. **15_gnome_extensions.sh** - Desktop extensions
+14. **16_viber.sh** - Messaging app
+15. **17_telegram.sh** - Messaging app
+16. **18_nvidia_drivers.sh** - GPU drivers (auto-detects NVIDIA)
+17. **19_gpu_app_config.sh** - GPU application preferences
+18. **21_helm.sh** - Helm package manager
+19. **22_terminal.sh** - Terminal customization
+20. **23_wireshark.sh** - Network analyzer
+21. **24_rtk.sh** - RTK tooling
+22. **25_qdrant.sh** - Vector database with GPU-accelerated FastEmbed embeddings
+23. **26_mkcert.sh** - Local TLS CA for production ingress
+24. **27_k3s.sh** - k3s binary + host prep for home-server cluster
+25. **28_registry.sh** - Local Docker registry + Web UI (systemd, auto-starts on boot)
+26. **30_hostkit.sh** - hostkit CLI (cluster, TLS, exposure)
+27. **31_cloudflared.sh** - Cloudflare Tunnel client
 
 ---
 
@@ -313,14 +323,18 @@ Scripts detect when run with `sudo` and configure settings for the actual user (
 docker --version
 docker run hello-world
 
-# Node.js
-nvm --version
+# Node.js (mise)
+mise --version
 node --version
+pnpm --version
+yarn --version
 
 # Kubernetes tools
 kubectl version --client
 helm version
-skaffold version
+mise --version
+tilt version
+ctlptl version
 minikube version
 k3s --version          # binary installed; cluster not started until: sudo hostkit cluster up
 mkcert -CAROOT         # should point to ~/.local/share/mkcert (not /root)

@@ -56,7 +56,7 @@ install_helm_diff() {
     fi
 
     echo "Installing helm-diff plugin..."
-    helm plugin install https://github.com/databus23/helm-diff
+    helm plugin install https://github.com/databus23/helm-diff --verify=false
     echo "✅ helm-diff installed: $(helm diff version 2>/dev/null | head -n1)"
 }
 
