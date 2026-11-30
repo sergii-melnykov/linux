@@ -39,6 +39,17 @@ EOF
     mkdir -p "${mise_config_dir}"
     install -m 0644 -o "${username}" -g "${username}" "${CONFIG_SRC}" "${mise_config_dir}/config.toml"
 
+    local fedora_dev_dir="${user_home}/.local/share/fedora-dev"
+    local dev_src="${FEDORA_DIR}/scripts/dev"
+    # Symlink instead of copying: edits in the repo apply immediately, no drift or stale files.
+    # An older install left a plain directory of copies there; replace it.
+    mkdir -p "$(dirname "${fedora_dev_dir}")"
+    if [[ -d "${fedora_dev_dir}" && ! -L "${fedora_dev_dir}" ]]; then
+        rm -rf "${fedora_dev_dir}"
+    fi
+    ln -sfn "${dev_src}" "${fedora_dev_dir}"
+    chown -h "${username}:${username}" "${fedora_dev_dir}"
+
     echo "Running mise install for ${username}..."
     sudo -u "${username}" -H bash -lc '
 set -e
@@ -49,7 +60,6 @@ mise --version
 command -v node >/dev/null && node --version
 command -v pnpm >/dev/null && pnpm --version
 command -v yarn >/dev/null && yarn --version
-command -v tilt >/dev/null && tilt version
 command -v ctlptl >/dev/null && ctlptl version
 '
 }
@@ -62,5 +72,6 @@ else
     install_mise_for_user "root" "${HOME}"
 fi
 
-echo "✅ mise installed with global tools (node, pnpm, yarn, tilt, ctlptl, kubectl, helm, minikube)."
+echo "✅ mise installed with global tools (node, pnpm, yarn, python, ctlptl, kubectl, helm, helmfile, minikube). Tilt and repo pins come from each repo's mise.toml."
+echo "💡 Shared Minikube: mise run cluster:ensure  |  mise run cluster:status"
 echo "💡 Open a new shell or: source ~/.bashrc"

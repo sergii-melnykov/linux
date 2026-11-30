@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Upgrade Docker, kubectl, Minikube, Helm (+ plugins), mise (global dev tools), and k3s to latest stable.
+# Upgrade Docker, mise (global pinned tools), and k3s.
+# kubectl / Helm / Minikube / helmfile / helm-diff come from mise (config/mise-global.toml).
 set -euo pipefail
 
 if [[ "${EUID:-}" -ne 0 ]]; then
@@ -18,14 +19,6 @@ version_na() { echo "n/a"; }
 
 capture_docker() {
     docker --version 2>/dev/null | sed -nE 's/.*version ([^,]+).*/\1/p' || version_na
-}
-
-capture_kubectl() {
-    kubectl version --client 2>/dev/null | sed -nE 's/^Client Version: (.*)$/\1/p' || version_na
-}
-
-capture_minikube() {
-    minikube version 2>/dev/null | sed -nE 's/^minikube version: (v[^ ]+).*/\1/p' || version_na
 }
 
 mise_user_shell() {
@@ -67,23 +60,51 @@ capture_tilt_mise() {
     fi
 }
 
+capture_kubectl() {
+    local out
+    out="$(mise_user_shell 'kubectl version --client 2>/dev/null | sed -nE "s/^Client Version: (.*)\$/\1/p"')"
+    if [[ -n "${out}" ]]; then
+        echo "${out}"
+    else
+        version_na
+    fi
+}
+
+capture_minikube() {
+    local out
+    out="$(mise_user_shell 'minikube version 2>/dev/null | sed -nE "s/^minikube version: (v[^ ]+).*/\1/p"')"
+    if [[ -n "${out}" ]]; then
+        echo "${out}"
+    else
+        version_na
+    fi
+}
+
 capture_helm() {
-    helm version --short 2>/dev/null || version_na
+    local out
+    out="$(mise_user_shell 'helm version --short 2>/dev/null')"
+    if [[ -n "${out}" ]]; then
+        echo "${out}"
+    else
+        version_na
+    fi
 }
 
 capture_helm_diff() {
-    local v
-    v="$(helm plugin list 2>/dev/null | awk '$1 == "diff" { print $2; exit }')"
-    if [[ -n "${v}" ]]; then
-        echo "${v}"
+    local out
+    out="$(mise_user_shell 'helm plugin list 2>/dev/null | awk "\$1 == \"diff\" { print \$2; exit }"')"
+    if [[ -n "${out}" ]]; then
+        echo "${out}"
     else
         version_na
     fi
 }
 
 capture_helmfile() {
-    if command -v helmfile >/dev/null 2>&1; then
-        helmfile --version 2>/dev/null | sed -nE 's/^helmfile version ([^ ]+).*/\1/p' || version_na
+    local out
+    out="$(mise_user_shell 'helmfile --version 2>/dev/null | sed -nE "s/^helmfile version ([^ ]+).*/\1/p"')"
+    if [[ -n "${out}" ]]; then
+        echo "${out}"
     else
         version_na
     fi
@@ -163,12 +184,7 @@ print_summary_table() {
     echo ""
     echo "k3s upgraded? Restart when ready: sudo systemctl restart k3s"
     echo "Minikube? Recreate cluster for new Kubernetes: minikube delete && minikube start"
-}
-
-k8s_stable_minor() {
-    local ver
-    ver="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
-    echo "v$(sed -E 's/^v([0-9]+\.[0-9]+).*/\1/' <<<"${ver}")"
+    echo "Pin bumps for kubectl/helm/minikube/helmfile: edit config/mise-global.toml, then re-run this script."
 }
 
 update_docker() {
@@ -181,39 +197,6 @@ update_docker() {
     dnf upgrade -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 }
 
-update_kubectl() {
-    log "kubectl"
-    local track ver arch tmp
-    track="$(k8s_stable_minor)"
-    cat <<EOF >/etc/yum.repos.d/kubernetes.repo
-[kubernetes]
-name=Kubernetes
-baseurl=https://pkgs.k8s.io/core:/stable:/${track}/rpm/
-enabled=1
-gpgcheck=1
-gpgkey=https://pkgs.k8s.io/core:/stable:/${track}/rpm/repodata/repomd.xml.key
-EOF
-    dnf makecache -y
-    dnf upgrade -y kubectl 2>/dev/null || dnf install -y kubectl
-
-    ver="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
-    arch="$(uname -m)"
-    case "${arch}" in
-        x86_64) arch="amd64" ;;
-        aarch64) arch="arm64" ;;
-    esac
-    tmp="$(mktemp)"
-    curl -fsSL -o "${tmp}" "https://dl.k8s.io/release/${ver}/bin/linux/${arch}/kubectl"
-    chmod +x "${tmp}"
-    install -m 0755 "${tmp}" /usr/local/bin/kubectl
-    rm -f "${tmp}"
-}
-
-update_minikube() {
-    log "Minikube"
-    bash "${SETUP_DIR}/14_minikube.sh"
-}
-
 update_mise() {
     log "mise (global dev tools)"
     bash "${SETUP_DIR}/10_mise.sh"
@@ -223,52 +206,18 @@ set -e
 export PATH="$HOME/.local/bin:$PATH"
 eval "$(mise activate bash)"
 mise upgrade -y 2>/dev/null || mise install -u
+# postinstall runs only when Helm is freshly installed; ensure diff for existing pins
+helm plugin list 2>/dev/null | awk '\''$1 == "diff" { found = 1 } END { exit !found }'\'' \
+  || helm plugin install https://github.com/databus23/helm-diff --verify=false
 '
     fi
 }
 
-update_helm() {
-    log "Helm"
-    dnf upgrade -y helm 2>/dev/null || true
-    local tmp_dir
-    tmp_dir="$(mktemp -dt helm-installer-XXXXXX)"
-    curl -fsSL -o "${tmp_dir}/get_helm.sh" https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4
-    chmod 700 "${tmp_dir}/get_helm.sh"
-    "${tmp_dir}/get_helm.sh"
-    rm -rf "${tmp_dir}"
-}
-
-update_helm_plugins() {
-    log "Helm plugins (diff)"
-    # Helm 4 requires signed .prov for git URL installs; release tarball works with --verify=false.
-    if helm plugin list 2>/dev/null | grep -q '^diff'; then
-        helm plugin uninstall diff
-    fi
-    helm plugin install https://github.com/databus23/helm-diff --verify=false
-}
-
-update_helmfile() {
-    log "helmfile"
-    if ! command -v curl >/dev/null 2>&1; then
-        dnf install -y curl
-    fi
-    local latest_tag version arch tmp_dir url
-    latest_tag="$(curl -fsSL https://api.github.com/repos/helmfile/helmfile/releases/latest \
-        | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
-    [[ -n "${latest_tag}" ]] || { echo "Could not resolve latest helmfile release"; exit 1; }
-    version="${latest_tag#v}"
-    arch="$(uname -m)"
-    case "${arch}" in
-        x86_64|amd64)  arch="amd64" ;;
-        aarch64|arm64) arch="arm64" ;;
-        *) echo "Unsupported arch: ${arch}"; exit 1 ;;
-    esac
-    tmp_dir="$(mktemp -dt helmfile-XXXXXX)"
-    url="https://github.com/helmfile/helmfile/releases/download/v${version}/helmfile_${version}_linux_${arch}.tar.gz"
-    curl -fsSL -o "${tmp_dir}/helmfile.tar.gz" "${url}"
-    tar -xzf "${tmp_dir}/helmfile.tar.gz" -C "${tmp_dir}"
-    install -m 0755 "${tmp_dir}/helmfile" /usr/local/bin/helmfile
-    rm -rf "${tmp_dir}"
+remove_legacy_host_bins() {
+    log "Remove legacy host copies that shadow mise shims"
+    rm -f /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/helm /usr/local/bin/helmfile
+    dnf remove -y kubectl helm 2>/dev/null || true
+    rm -f /etc/yum.repos.d/kubernetes.repo
 }
 
 update_k3s() {
@@ -288,12 +237,8 @@ log "K8s toolchain update"
 snapshot_versions before
 
 update_docker
-update_kubectl
-update_minikube
 update_mise
-update_helm
-update_helm_plugins
-update_helmfile
+remove_legacy_host_bins
 update_k3s
 
 snapshot_versions after

@@ -12,17 +12,13 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 ### Development Tools
 
 - **Git** - Version control with user configuration
-- **Node.js** - Via **mise** (Node LTS, pnpm, yarn); see `config/mise-global.toml` and `10_mise.sh`
-- **Python** - Python 3 and pip package manager
+- **Node.js / Python** - Via **mise** (Node LTS, pnpm, yarn, Python 3.14); see `config/mise-global.toml` and `10_mise.sh`
 - **VS Code** - Microsoft's code editor
 
 ### Containerization & Orchestration
 
 - **Docker Engine** - Container runtime with Docker Compose plugin
-- **kubectl** - Kubernetes command-line tool
-- **Helm** - Kubernetes package manager (Helm 4 from Fedora repos)
-- **Minikube** - Local Kubernetes cluster (dev)
-- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Tilt**, **ctlptl**, and pinned **kubectl** / **Helm** / **Minikube** for local K8s dev (keep K8s pins in sync with [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml) `[tools]`)
+- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Python**, and the shared Minikube / deploy toolchain: **ctlptl**, pinned **kubectl** / **Helm** (+ **helm-diff** plugin) / **helmfile** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
 - **k3s** - Lightweight Kubernetes binary for home-server production (`27_k3s.sh` installs only; `hostkit cluster up` starts the cluster)
 - **mkcert** - Local TLS CA for `*.local` ingress hostnames
 - **Docker Registry** - Local, app-agnostic image registry (systemd, port 5000, Web UI on port 5080, auto-starts on boot)
@@ -35,7 +31,7 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 `28_registry.sh` installs a standalone `registry:2` container as a systemd service, plus a
 [Joxit Docker Registry UI](https://github.com/Joxit/docker-registry-ui) container for browsing
 images in the browser. It belongs to no specific project - any tool on this host
-(`docker push`/`pull`, Tilt/mise, k3s, Minikube, ...) can use it at `localhost:5000`.
+(`docker push`/`pull`, k3s, …) use it at `localhost:5000` today. **Minikube/Tilt** use **`ctlptl-registry` on `:5050`** (see shared Minikube section below).
 
 - Data persisted at `/var/lib/docker-registry/`
 - Auto-starts on boot via `docker-registry.service` and `docker-registry-ui.service`
@@ -53,9 +49,28 @@ curl http://localhost:5000/v2/
 xdg-open http://localhost:5080   # or open in browser manually
 ```
 
+#### Shared local Minikube (multi-repo, Tilt)
+
+One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: **`ctlptl-registry` on `localhost:5050`** (Minikube / Tilt images), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Home k3s** on this laptop may still use **`docker-registry` on `:5000`**; **prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
+
+Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves):
+
+```bash
+mise run cluster:ensure   # after reboot or before tilt up
+mise run cluster:status
+```
+
+Per-repo: `mise run cluster:ensure` once, then `mise run up` / `tilt up` in each repo. Currently migrated: parsing-platform.
+
+Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md).
+
+#### Lab VMs (spec only)
+
+Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Nothing is installed or deprecated by this pointer. Spec and phases: [lab/SPEC.md](lab/SPEC.md).
+
 #### Kubernetes Deployment (home-server prod)
 
-These scripts install **client tools and host prerequisites** (k3s binary, mise + Tilt stack, Helm, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. App deploys (e.g. [app-skeleton/deploy-prod.sh](https://github.com/sergii-melnykov/app-skeleton)) assume that cluster is up. The local registry is provisioned separately and is not app-specific.
+These scripts install **client tools and host prerequisites** (k3s binary, mise stack, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. App deploys (e.g. [app-skeleton/deploy-prod.sh](https://github.com/sergii-melnykov/app-skeleton)) assume that cluster is up. The local registry is provisioned separately and is not app-specific.
 
 | Script | What it does |
 |--------|--------------|
@@ -218,48 +233,44 @@ sudo bash setup.sh
 
 ### Upgrade container / K8s toolchain
 
-After initial setup, bump Docker, kubectl, Minikube, mise (global dev tools), Helm (+ `diff` plugin), helmfile, and k3s to the latest stable release:
+After initial setup, bump Docker, mise (global pinned tools from [`config/mise-global.toml`](config/mise-global.toml)), and k3s:
 
 ```bash
 cd linux/fedora
 sudo bash scripts/update-k8s-toolchain.sh
 ```
 
-k3s binary is upgraded but the service is not restarted; run `sudo systemctl restart k3s` when you are ready. Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
+kubectl / Helm / Minikube / helmfile versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). k3s binary is upgraded but the service is not restarted; run `sudo systemctl restart k3s` when you are ready. Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
 
 ---
 
 ## 📋 Script Execution Order
 
-The scripts in `scripts/setup/` run in numerical order (00-31, skipping 29). The order is optimized for dependencies:
+The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired numbers). The order is optimized for dependencies:
 
 1. **00_update.sh** - System updates
 2. **01_rpm_fusion.sh** - Third-party repositories
 3. **02_tools.sh** - wget, unzip, xclip, jq, yq
 4. **03_git.sh** - Version control
-5. **05_python.sh** - Python environment
-6. **06_vscode.sh** - Code editor
-7. **07_ssh.sh** - SSH setup
-8. **09_chrome.sh** - Web browser
-9. **10_mise.sh** - mise + Node LTS / pnpm / yarn and global K8s dev tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml`
-10. **12_docker.sh** - Container runtime
-11. **13_kubectl.sh** - Kubernetes CLI
-12. **14_minikube.sh** - Local Kubernetes (dev)
-13. **15_gnome_extensions.sh** - Desktop extensions
-14. **16_viber.sh** - Messaging app
-15. **17_telegram.sh** - Messaging app
-16. **18_nvidia_drivers.sh** - GPU drivers (auto-detects NVIDIA)
-17. **19_gpu_app_config.sh** - GPU application preferences
-18. **21_helm.sh** - Helm package manager
-19. **22_terminal.sh** - Terminal customization
-20. **23_wireshark.sh** - Network analyzer
-21. **24_rtk.sh** - RTK tooling
-22. **25_qdrant.sh** - Vector database with GPU-accelerated FastEmbed embeddings
-23. **26_mkcert.sh** - Local TLS CA for production ingress
-24. **27_k3s.sh** - k3s binary + host prep for home-server cluster
-25. **28_registry.sh** - Local Docker registry + Web UI (systemd, auto-starts on boot)
-26. **30_hostkit.sh** - hostkit CLI (cluster, TLS, exposure)
-27. **31_cloudflared.sh** - Cloudflare Tunnel client
+5. **06_vscode.sh** - Code editor
+6. **07_ssh.sh** - SSH setup
+7. **09_chrome.sh** - Web browser
+8. **10_mise.sh** - mise + Node LTS / pnpm / yarn / Python and global K8s / Helmfile tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
+9. **12_docker.sh** - Container runtime
+10. **15_gnome_extensions.sh** - Desktop extensions
+11. **16_viber.sh** - Messaging app
+12. **17_telegram.sh** - Messaging app
+13. **18_nvidia_drivers.sh** - GPU drivers (auto-detects NVIDIA)
+14. **19_gpu_app_config.sh** - GPU application preferences
+15. **22_terminal.sh** - Terminal customization
+16. **23_wireshark.sh** - Network analyzer
+17. **24_rtk.sh** - RTK tooling
+18. **25_qdrant.sh** - Vector database with GPU-accelerated FastEmbed embeddings
+19. **26_mkcert.sh** - Local TLS CA for production ingress
+20. **27_k3s.sh** - k3s binary + host prep for home-server cluster
+21. **28_registry.sh** - Local Docker registry + Web UI (systemd, auto-starts on boot)
+22. **30_hostkit.sh** - hostkit CLI (cluster, TLS, exposure)
+23. **31_cloudflared.sh** - Cloudflare Tunnel client
 
 ---
 
@@ -323,16 +334,15 @@ Scripts detect when run with `sudo` and configure settings for the actual user (
 docker --version
 docker run hello-world
 
-# Node.js (mise)
+# mise tools
 mise --version
 node --version
 pnpm --version
 yarn --version
-
-# Kubernetes tools
+python --version
 kubectl version --client
 helm version
-mise --version
+helmfile version
 tilt version
 ctlptl version
 minikube version

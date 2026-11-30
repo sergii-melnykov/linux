@@ -1,13 +1,36 @@
-# Global dev tooling for Kubernetes local development (mise).
-# Keep [tools] in sync with parsing-platform/mise.toml (tools section only).
-# Installed to ~/.config/mise/config.toml by scripts/setup/10_mise.sh
+# Global dev tooling (mise). Installed to ~/.config/mise/config.toml by scripts/setup/10_mise.sh
+#
+# Only host-wide tools live here: user-level defaults (node/pnpm/yarn/python) and the shared
+# Minikube toolchain used by `cluster:ensure` outside any repo (ctlptl, kubectl, helm, minikube),
+# plus helmfile (+ helm-diff via helm postinstall) for k3s/staging Helmfile deploys.
+# Repo-specific pins (tilt, node, yarn, helm for the dev container, ...) live in each repo's
+# mise.toml and override these defaults inside the repo. Do not duplicate them here.
+#
+# Shared Minikube scripts: ~/.local/share/fedora-dev is a symlink to scripts/dev (see 10_mise.sh).
 
 [tools]
 node = "lts"
 pnpm = "latest"
 yarn = "1.22.22"
-tilt = "0.36.0"
+python = "3.14"
 ctlptl = "0.9.6"
-kubectl = "1.37.2"
-helm = "4.3.1"
+kubectl = "1.37.3"
+helm = { version = "4.3.2", postinstall = "helm plugin list | awk '$1 == \"diff\" { found = 1 } END { exit !found }' || helm plugin install https://github.com/databus23/helm-diff --verify=false" }
+helmfile = "1.8.6"
 minikube = "1.39.0"
+
+[tasks."cluster:ensure"]
+description = "Ensure shared Minikube + registry :5050 + platform layer (addons, cert-manager, dev-mkcert or dev-selfsigned, trust-manager, CNPG); run after reboot"
+run = "bash \"$HOME/.local/share/fedora-dev/ensure-minikube-ctlptl.sh\""
+
+[tasks."cluster:sync-mkcert-ca"]
+description = "Re-sync mkcert root into cert-manager after local CA rotation"
+run = "bash \"$HOME/.local/share/fedora-dev/cluster-sync-mkcert-ca.sh\""
+
+[tasks."cluster:nuke"]
+description = "Delete shared Minikube + registry :5050 for ALL repos (asks for confirmation)"
+run = "bash \"$HOME/.local/share/fedora-dev/cluster-nuke.sh\""
+
+[tasks."cluster:status"]
+description = "Status for shared Minikube, registry :5050 and platform layer"
+run = "bash \"$HOME/.local/share/fedora-dev/cluster-status.sh\""
