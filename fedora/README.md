@@ -64,9 +64,26 @@ Per-repo: `mise run cluster:ensure` once, then `mise run up` / `tilt up` in each
 
 Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md).
 
-#### Lab VMs (spec only)
+#### Lab VMs
 
-Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Nothing is installed or deprecated by this pointer. Spec and phases: [lab/SPEC.md](lab/SPEC.md).
+Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, and publishes `lab-smoke@1.0.0` to `https://npm.lab.local`. Legacy Compose apps, cargo/docker/helm publish smokes, and phases 7–9 are not done. Spec: [lab/SPEC.md](lab/SPEC.md).
+
+Phase 1 is the libvirt NAT network `lab` (`192.168.130.0/24`, bridge `virbr-lab`). Static DHCP: `infra-vm` `192.168.130.10`, `apps-vm` `192.168.130.20`. The `default` network is unchanged.
+
+Phase 2 creates both guests from the Debian 12 generic cloud image. The guest login is `$SUDO_USER` with `~/.ssh/id_ed25519.pub`. Domains are not autostarted.
+
+Phase 3 issues one mkcert certificate for `git.lab.local`, `npm.lab.local`, `cargo.lab.local`, and `zot.lab.local`, maps those names to `192.168.130.10` in `/etc/hosts`, and copies `cert.pem`, `key.pem`, and `rootCA.pem` to `/etc/lab/tls` on each guest. Files stay in `~/.local/share/lab/tls`. Run the plays as the login user so mkcert uses that user's CA, not root's.
+
+```bash
+sudo bash lab/ensure-net.sh   # define, start, autostart; image dir; FORWARD accept for virbr-lab
+sudo bash lab/ensure-vms.sh   # Debian 12 guests, cloud-init, docker.io
+sudo bash lab/vm-up.sh        # virsh start both guests
+sudo bash lab/vm-down.sh      # virsh shutdown both guests
+cd lab/ansible
+ansible-playbook playbooks/host.yml --ask-become-pass   # mkcert + /etc/hosts
+ansible-playbook playbooks/infra.yml                    # copy TLS to infra-vm
+ansible-playbook playbooks/apps.yml                     # TLS and k3s on apps-vm
+```
 
 #### Kubernetes Deployment (home-server prod)
 

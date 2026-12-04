@@ -1,0 +1,183 @@
+---
+- name: Verdaccio directory
+  ansible.builtin.file:
+    path: /etc/lab/verdaccio
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Verdaccio config
+  ansible.builtin.copy:
+    src: config.yaml
+    dest: /etc/lab/verdaccio/config.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Verdaccio compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/verdaccio/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start Verdaccio
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/verdaccio/compose.yml
+      - up
+      - -d
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: Publisher env file state
+  ansible.builtin.stat:
+    path: /etc/lab/verdaccio-publish.env
+  register: publish_env
+
+- name: Create Verdaccio publisher
+  when: not publish_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import crypt, pathlib, secrets, subprocess, sys
+        password = secrets.token_hex(24)
+        hashed = crypt.crypt(password, crypt.mksalt(crypt.METHOD_BLOWFISH))
+        if not str(hashed).startswith("$2"):
+            sys.exit("bcrypt unavailable")
+        script = r"""
+        f=/verdaccio/storage/htpasswd
+        mkdir -p "$(dirname "$f")"
+        if [ -f "$f" ]; then
+          owner=$(stat -c '%u:%g' "$f")
+        else
+          owner=10001:65533
+        fi
+        touch "$f"
+        IFS= read -r line
+        grep -v '^lab:' "$f" > "$f.new"
+        printf '%s\n' "$line" >> "$f.new"
+        cat "$f.new" > "$f"
+        rm -f "$f.new"
+        chown "$owner" "$f"
+        """
+        subprocess.run(
+            [
+                "docker-compose",
+                "-f",
+                "/etc/lab/verdaccio/compose.yml",
+                "exec",
+                "-T",
+                "-u",
+                "root",
+                "verdaccio",
+                "sh",
+                "-c",
+                script,
+            ],
+            input=f"lab:{hashed}\n",
+            text=True,
+            check=True,
+        )
+        path = pathlib.Path("/etc/lab/verdaccio-publish.env")
+        path.write_text(f"VERDACCIO_USER=lab\nVERDACCIO_PASSWORD={password}\n")
+        path.chmod(0o600)
+  register: publish_env_write
+  changed_when: true
+  no_log: true
+  retries: 12
+  delay: 5
+  until: publish_env_write.rc == 0
+
+- name: Publisher env file mode
+  ansible.builtin.file:
+    path: /etc/lab/verdaccio-publish.env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Read publisher env
+  ansible.builtin.slurp:
+    src: /etc/lab/verdaccio-publish.env
+  register: publish_env_file
+  no_log: true
+
+- name: Publish lab-smoke when missing
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import base64, json, os, pathlib, shutil, ssl, subprocess, tempfile, urllib.request
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
+            if "=" in line
+        )
+        registry = "https://npm.lab.local"
+        ca = os.environ["NODE_EXTRA_CA_CERTS"]
+        env = os.environ.copy()
+        env["NODE_EXTRA_CA_CERTS"] = ca
+        view = subprocess.run(
+            "npm view lab-smoke@1.0.0 version --registry https://npm.lab.local",
+            shell=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        if view.returncode == 0 and view.stdout.strip() == "1.0.0":
+            print("present")
+            raise SystemExit(0)
+        body = json.dumps(
+            {"name": vals["VERDACCIO_USER"], "password": vals["VERDACCIO_PASSWORD"], "email": "lab@lab.local"}
+        ).encode()
+        basic = base64.b64encode(
+            f"{vals['VERDACCIO_USER']}:{vals['VERDACCIO_PASSWORD']}".encode()
+        ).decode()
+        request = urllib.request.Request(
+            f"{registry}/-/user/org.couchdb.user:{vals['VERDACCIO_USER']}",
+            data=body,
+            headers={
+                "content-type": "application/json",
+                "accept": "application/json",
+                "authorization": "Basic " + basic,
+            },
+            method="PUT",
+        )
+        with urllib.request.urlopen(request, context=ssl.create_default_context(cafile=ca)) as response:
+            token = json.load(response)["token"]
+        tmpdir = tempfile.mkdtemp(prefix="lab-smoke-")
+        try:
+            pathlib.Path(tmpdir, "package.json").write_text(
+                json.dumps({"name": "lab-smoke", "version": "1.0.0"})
+            )
+            pathlib.Path(tmpdir, "index.js").write_text("module.exports = {}\n")
+            npmrc = pathlib.Path(tmpdir, ".npmrc")
+            npmrc.write_text(
+                "registry=https://npm.lab.local\n//npm.lab.local/:_authToken=" + token + "\n"
+            )
+            env["npm_config_userconfig"] = str(npmrc)
+            # npm publish --registry https://npm.lab.local
+            subprocess.check_call(
+                "npm publish --registry https://npm.lab.local",
+                shell=True,
+                cwd=tmpdir,
+                env=env,
+            )
+        finally:
+            shutil.rmtree(tmpdir)
+        print("published")
+  environment:
+    NODE_EXTRA_CA_CERTS: "{{ lab_tls_dir }}/rootCA.pem"
+    LAB_PUBLISH_ENV: "{{ publish_env_file.content | b64decode }}"
+  register: lab_smoke_publish
+  changed_when: "'published' in (lab_smoke_publish.stdout | default(''))"
+  no_log: true

@@ -1,0 +1,19 @@
+services:
+  verdaccio:
+    image: verdaccio/verdaccio:6.11.4
+    restart: always
+    environment:
+      VERDACCIO_PUBLIC_URL: https://npm.lab.local
+    volumes:
+      - /etc/lab/verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro
+      - verdaccio:/verdaccio/storage
+    networks:
+      - lab-infra
+
+networks:
+  lab-infra:
+    external: true
+    name: lab-infra
+
+volumes:
+  verdaccio:
