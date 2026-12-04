@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:18
+    restart: always
+    env_file:
+      - /etc/lab/gitea.env
+    networks:
+      - lab
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gitea -d gitea"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  gitea:
+    image: docker.gitea.com/gitea:28.4.0
+    restart: always
+    env_file:
+      - /etc/lab/gitea.env
+    environment:
+      USER_UID: "1000"
+      USER_GID: "1000"
+      GITEA__database__DB_TYPE: postgres
+      GITEA__database__HOST: postgres:5432
+      GITEA__database__NAME: gitea
+      GITEA__database__USER: gitea
+      GITEA__packages__ENABLED: "true"
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__server__ROOT_URL: https://git.lab.local/
+    networks:
+      - lab
+    volumes:
+      - gitea:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  gitea:
+
+networks:
+  lab:
+    name: lab-infra

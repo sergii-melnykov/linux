@@ -1,0 +1,5 @@
+runner:
+  ca_file: /etc/gitea-runner/ca.crt
+container:
+  volumes:
+    - /etc/gitea-runner/kubeconfig:/home/runner/.kube/config:ro

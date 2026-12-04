@@ -1,0 +1,12 @@
+<network>
+  <name>lab</name>
+  <forward mode='nat'/>
+  <bridge name='virbr-lab' stp='on' delay='0'/>
+  <ip address='192.168.130.1' netmask='255.255.255.0'>
+    <dhcp>
+      <range start='192.168.130.100' end='192.168.130.199'/>
+      <host mac='52:54:00:1a:b0:10' name='infra-vm' ip='192.168.130.10'/>
+      <host mac='52:54:00:1a:b0:20' name='apps-vm' ip='192.168.130.20'/>
+    </dhcp>
+  </ip>
+</network>

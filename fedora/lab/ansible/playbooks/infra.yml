@@ -1,0 +1,12 @@
+---
+- name: Configure infra-vm
+  hosts: infra
+  become: true
+  roles:
+    - tls
+    - gitea
+    - caddy
+    - verdaccio
+    - kellnr
+    - zot
+    - runner

@@ -1,0 +1,70 @@
+---
+# Debian 12 has docker-compose 1.29 (Compose spec). There is no docker-compose-v2 package.
+- name: Docker Compose
+  ansible.builtin.apt:
+    name: docker-compose
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Gitea compose directory
+  ansible.builtin.file:
+    path: /etc/lab/gitea
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Gitea env file state
+  ansible.builtin.stat:
+    path: /etc/lab/gitea.env
+  register: gitea_env
+
+- name: Generate Gitea env file
+  when: not gitea_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, secrets
+        path = pathlib.Path("/etc/lab/gitea.env")
+        path.parent.mkdir(mode=0o755, exist_ok=True)
+        db = secrets.token_hex(24)
+        lines = [
+            "POSTGRES_USER=gitea",
+            "POSTGRES_DB=gitea",
+            f"POSTGRES_PASSWORD={db}",
+            f"GITEA__database__PASSWD={db}",
+            f"GITEA__security__SECRET_KEY={secrets.token_hex(32)}",
+            f"GITEA__security__INTERNAL_TOKEN={secrets.token_hex(32)}",
+            "",
+        ]
+        path.write_text("\n".join(lines))
+        path.chmod(0o600)
+
+- name: Gitea env file mode
+  ansible.builtin.file:
+    path: /etc/lab/gitea.env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/gitea/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start Postgres and Gitea
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/gitea/compose.yml
+      - up
+      - -d
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')

@@ -1,0 +1,17 @@
+mirrors:
+  docker.io:
+    endpoint:
+      - "https://zot.lab.local"
+  ghcr.io:
+    endpoint:
+      - "https://zot.lab.local"
+  git.lab.local:
+    endpoint:
+      - "https://git.lab.local"
+configs:
+  "zot.lab.local":
+    tls:
+      ca_file: /etc/lab/tls/rootCA.pem
+  "git.lab.local":
+    tls:
+      ca_file: /etc/lab/tls/rootCA.pem

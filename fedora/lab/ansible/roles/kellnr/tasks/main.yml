@@ -1,0 +1,169 @@
+---
+- name: Kellnr directory
+  ansible.builtin.file:
+    path: /etc/lab/kellnr
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Kellnr env file state
+  ansible.builtin.stat:
+    path: /etc/lab/kellnr.env
+  register: kellnr_env
+
+- name: Generate Kellnr env file
+  when: not kellnr_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, secrets
+        path = pathlib.Path("/etc/lab/kellnr.env")
+        path.parent.mkdir(mode=0o755, exist_ok=True)
+        lines = [
+            f"KELLNR_SETUP__ADMIN_PWD={secrets.token_hex(24)}",
+            f"KELLNR_SETUP__ADMIN_TOKEN={secrets.token_hex(32)}",
+            "",
+        ]
+        path.write_text("\n".join(lines))
+        path.chmod(0o600)
+
+- name: Kellnr env file mode
+  ansible.builtin.file:
+    path: /etc/lab/kellnr.env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Kellnr compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/kellnr/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start Kellnr
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/kellnr/compose.yml
+      - up
+      - -d
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: Read Kellnr env
+  ansible.builtin.slurp:
+    src: /etc/lab/kellnr.env
+  register: kellnr_env_file
+  no_log: true
+
+- name: Publish lab-smoke when missing
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, pathlib, shutil, ssl, subprocess, tempfile, time, urllib.error, urllib.request
+        name = "lab-smoke"
+        version = "1.0.0"
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_KELLNR_ENV"].splitlines()
+            if "=" in line
+        )
+        token = vals["KELLNR_SETUP__ADMIN_TOKEN"]
+        ca = os.environ["CARGO_HTTP_CAINFO"]
+        config_path = pathlib.Path(os.environ["LAB_CARGO_CONFIG"])
+        index = None
+        for line in config_path.read_text().splitlines():
+            stripped = line.strip()
+            if stripped.startswith("index ="):
+                index = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+        if not index or not index.startswith("sparse+https://"):
+            raise SystemExit("kellnr sparse index missing")
+        base = index[len("sparse+") :]
+        if not base.endswith("/"):
+            base += "/"
+        if len(name) <= 1:
+            prefix = "1/"
+        elif len(name) == 2:
+            prefix = "2/"
+        elif len(name) == 3:
+            prefix = f"3/{name[0]}/"
+        else:
+            prefix = f"{name[:2]}/{name[2:4]}/"
+        url = base + prefix + name
+        context = ssl.create_default_context(cafile=ca)
+        deadline = time.time() + 60
+        last_error = None
+        body = None
+        while True:
+            try:
+                with urllib.request.urlopen(url, context=context, timeout=10) as response:
+                    body = response.read().decode()
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    body = ""
+                    break
+                last_error = exc
+            except urllib.error.URLError as exc:
+                last_error = exc
+            if time.time() >= deadline:
+                if last_error:
+                    raise last_error
+                raise SystemExit("kellnr index unreachable")
+            time.sleep(5)
+        if f'"vers":"{version}"' in body or f'"vers": "{version}"' in body:
+            print("present")
+            raise SystemExit(0)
+        tmpdir = tempfile.mkdtemp(prefix="lab-smoke-")
+        try:
+            cargo_home = pathlib.Path(tmpdir, "cargo-home")
+            cargo_home.mkdir()
+            shutil.copy(config_path, cargo_home / "config.toml")
+            crate = pathlib.Path(tmpdir, "crate")
+            (crate / "src").mkdir(parents=True)
+            (crate / "Cargo.toml").write_text(
+                "\n".join(
+                    [
+                        "[package]",
+                        f'name = "{name}"',
+                        f'version = "{version}"',
+                        'edition = "2021"',
+                        'description = "lab smoke"',
+                        'license = "MIT"',
+                        "",
+                    ]
+                )
+            )
+            (crate / "src" / "lib.rs").write_text("\n")
+            env = os.environ.copy()
+            env["CARGO_HOME"] = str(cargo_home)
+            env["CARGO_REGISTRIES_KELLNR_TOKEN"] = token
+            env["CARGO_HTTP_CAINFO"] = ca
+            # cargo publish --registry kellnr
+            subprocess.check_call(
+                "cargo publish --registry kellnr",
+                shell=True,
+                cwd=crate,
+                env=env,
+            )
+        finally:
+            shutil.rmtree(tmpdir)
+        print("published")
+  environment:
+    CARGO_HTTP_CAINFO: "{{ lab_tls_dir }}/rootCA.pem"
+    LAB_KELLNR_ENV: "{{ kellnr_env_file.content | b64decode }}"
+    LAB_CARGO_CONFIG: "{{ playbook_dir }}/../../cargo/config.toml"
+  register: lab_smoke_publish
+  changed_when: "'published' in (lab_smoke_publish.stdout | default(''))"
+  no_log: true

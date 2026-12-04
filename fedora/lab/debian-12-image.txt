@@ -1,0 +1,3 @@
+file=debian-12-generic-amd64.qcow2
+sha512=2be00f35e3004397f884aa62727c6e5821a4e1977ea11fd6d981b9478c9b33244251fa9fed664b2801407757459ec6f34f48b677c602adb84facbb0b243e6159
+url=https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2

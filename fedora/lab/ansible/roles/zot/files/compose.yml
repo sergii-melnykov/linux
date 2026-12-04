@@ -1,0 +1,17 @@
+services:
+  zot:
+    image: ghcr.io/project-zot/zot:v2.1.23
+    restart: always
+    volumes:
+      - /etc/lab/zot/config.json:/etc/zot/config.json:ro
+      - zot:/var/lib/zot
+    networks:
+      - lab-infra
+
+networks:
+  lab-infra:
+    external: true
+    name: lab-infra
+
+volumes:
+  zot:

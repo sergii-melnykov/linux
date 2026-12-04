@@ -1,0 +1,266 @@
+- name: Publisher env file state
+  ansible.builtin.stat:
+    path: /etc/lab/gitea-publish.env
+  register: publish_env
+
+- name: Generate publisher env file
+  when: not publish_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, secrets, subprocess, sys
+
+        def gitea(*args):
+            return subprocess.run(
+                [
+                    "docker-compose",
+                    "-f",
+                    "/etc/lab/gitea/compose.yml",
+                    "exec",
+                    "-T",
+                    "--user",
+                    "git",
+                    "gitea",
+                    "gitea",
+                    *args,
+                ],
+                text=True,
+                capture_output=True,
+            )
+
+        listed = gitea("admin", "user", "list")
+        if listed.returncode != 0:
+            sys.stderr.write(listed.stderr)
+            sys.exit(listed.returncode)
+        exists = False
+        for line in listed.stdout.splitlines():
+            columns = line.split()
+            if len(columns) >= 2 and columns[1] == "lab":
+                exists = True
+                break
+        if not exists:
+            password = secrets.token_hex(24)
+            created = gitea(
+                "admin",
+                "user",
+                "create",
+                "--username",
+                "lab",
+                "--password",
+                password,
+                "--email",
+                "lab@lab.local",
+            )
+            if created.returncode != 0 and "already exists" not in (
+                created.stderr + created.stdout
+            ):
+                sys.stderr.write(created.stderr)
+                sys.exit(created.returncode)
+        token = gitea(
+            "admin",
+            "user",
+            "generate-access-token",
+            "--username",
+            "lab",
+            "--token-name",
+            "lab-smoke",
+            "--scopes",
+            "write:package",
+            "--raw",
+        )
+        if token.returncode != 0 or not token.stdout.strip():
+            sys.stderr.write(token.stderr)
+            sys.exit(token.returncode or 1)
+        path = pathlib.Path("/etc/lab/gitea-publish.env")
+        path.write_text("GITEA_USER=lab\nGITEA_TOKEN=" + token.stdout.strip() + "\n")
+        path.chmod(0o600)
+  register: publish_env_write
+  changed_when: true
+  no_log: true
+  retries: 24
+  delay: 5
+  until: publish_env_write.rc == 0
+
+- name: Publisher env file mode
+  ansible.builtin.file:
+    path: /etc/lab/gitea-publish.env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Read publisher env
+  ansible.builtin.slurp:
+    src: /etc/lab/gitea-publish.env
+  register: publish_env_file
+  no_log: true
+
+- name: Docker registry CA directory
+  delegate_to: localhost
+  become: true
+  ansible.builtin.file:
+    path: /etc/docker/certs.d/git.lab.local
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker registry CA
+  delegate_to: localhost
+  become: true
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/rootCA.pem"
+    dest: /etc/docker/certs.d/git.lab.local/ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Publish lab-smoke when missing
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, pathlib, shutil, subprocess, tempfile
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
+            if "=" in line
+        )
+        user = vals["GITEA_USER"]
+        token = vals["GITEA_TOKEN"]
+        image = "git.lab.local/lab/lab-smoke:1.0.0"
+        tmpdir = tempfile.mkdtemp(prefix="lab-smoke-")
+        try:
+            docker_config = pathlib.Path(tmpdir, "docker")
+            docker_config.mkdir()
+            env = os.environ.copy()
+            env["DOCKER_CONFIG"] = str(docker_config)
+            login = subprocess.run(
+                "docker login --username " + user + " --password-stdin git.lab.local",
+                shell=True,
+                input=token,
+                text=True,
+                env=env,
+            )
+            if login.returncode != 0:
+                raise SystemExit(login.returncode)
+            inspect = subprocess.run(
+                ["docker", "manifest", "inspect", image],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            if inspect.returncode == 0:
+                print("present")
+                raise SystemExit(0)
+            image_dir = pathlib.Path(tmpdir, "image")
+            image_dir.mkdir()
+            (image_dir / "smoke").write_text("lab-smoke\n")
+            (image_dir / "Dockerfile").write_text("FROM scratch\nCOPY smoke /smoke\n")
+            subprocess.check_call(
+                ["docker", "build", "-t", image, str(image_dir)],
+                env=env,
+            )
+            # docker push git.lab.local/lab/lab-smoke:1.0.0
+            subprocess.check_call(
+                "docker push git.lab.local/lab/lab-smoke:1.0.0",
+                shell=True,
+                env=env,
+            )
+        finally:
+            shutil.rmtree(tmpdir)
+        print("published")
+  environment:
+    LAB_PUBLISH_ENV: "{{ publish_env_file.content | b64decode }}"
+  register: lab_smoke_publish
+  changed_when: "'published' in (lab_smoke_publish.stdout | default(''))"
+  no_log: true
+
+- name: Publish lab-smoke chart when missing
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, pathlib, shlex, shutil, subprocess, tempfile
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
+            if "=" in line
+        )
+        user = vals["GITEA_USER"]
+        token = vals["GITEA_TOKEN"]
+        ca = os.environ["LAB_TLS_CA"]
+        tmpdir = tempfile.mkdtemp(prefix="lab-smoke-chart-")
+        try:
+            helm_home = pathlib.Path(tmpdir, "helm")
+            helm_home.mkdir()
+            cache = pathlib.Path(tmpdir, "cache")
+            cache.mkdir()
+            env = os.environ.copy()
+            env["HELM_REGISTRY_CONFIG"] = str(helm_home / "registry.json")
+            env["HELM_CACHE_HOME"] = str(cache)
+            env["HELM_CONFIG_HOME"] = str(helm_home)
+            env["HELM_REPOSITORY_CONFIG"] = str(helm_home / "repositories.yaml")
+            login = subprocess.run(
+                "helm registry login git.lab.local --username "
+                + shlex.quote(user)
+                + " --password-stdin --ca-file "
+                + shlex.quote(ca),
+                shell=True,
+                input=token,
+                text=True,
+                env=env,
+            )
+            if login.returncode != 0:
+                raise SystemExit(login.returncode)
+            show = subprocess.run(
+                "helm show chart oci://git.lab.local/lab/lab-smoke --version 1.0.0 --ca-file "
+                + shlex.quote(ca),
+                shell=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            if show.returncode == 0:
+                print("present")
+                raise SystemExit(0)
+            chart = pathlib.Path(tmpdir, "chart")
+            chart.mkdir()
+            (chart / "Chart.yaml").write_text(
+                "apiVersion: v2\n"
+                "name: lab-smoke\n"
+                "description: lab smoke\n"
+                "type: application\n"
+                "version: 1.0.0\n"
+                "appVersion: \"1.0.0\"\n"
+            )
+            subprocess.check_call(
+                "helm package " + shlex.quote(str(chart)),
+                shell=True,
+                cwd=tmpdir,
+                env=env,
+            )
+            # helm push lab-smoke-1.0.0.tgz oci://git.lab.local/lab
+            subprocess.check_call(
+                "helm push lab-smoke-1.0.0.tgz oci://git.lab.local/lab --ca-file "
+                + shlex.quote(ca),
+                shell=True,
+                cwd=tmpdir,
+                env=env,
+            )
+        finally:
+            shutil.rmtree(tmpdir)
+        print("published")
+  environment:
+    LAB_PUBLISH_ENV: "{{ publish_env_file.content | b64decode }}"
+    LAB_TLS_CA: "{{ lab_tls_dir }}/rootCA.pem"
+  register: lab_smoke_chart_publish
+  changed_when: "'published' in (lab_smoke_chart_publish.stdout | default(''))"
+  no_log: true

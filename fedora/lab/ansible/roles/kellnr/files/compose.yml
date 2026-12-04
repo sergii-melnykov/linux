@@ -1,0 +1,23 @@
+services:
+  kellnr:
+    image: ghcr.io/kellnr/kellnr:7.5.0
+    restart: always
+    env_file:
+      - /etc/lab/kellnr.env
+    environment:
+      KELLNR_ORIGIN__HOSTNAME: cargo.lab.local
+      KELLNR_ORIGIN__PORT: "443"
+      KELLNR_ORIGIN__PROTOCOL: https
+      KELLNR_PROXY__ENABLED: "true"
+    volumes:
+      - kellnr:/var/lib/kellnr
+    networks:
+      - lab-infra
+
+networks:
+  lab-infra:
+    external: true
+    name: lab-infra
+
+volumes:
+  kellnr:

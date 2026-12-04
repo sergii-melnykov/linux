@@ -1,0 +1,74 @@
+---
+- name: Lab names and mkcert on the host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
+    lab_cert: "{{ lab_tls_dir }}/cert.pem"
+    lab_key: "{{ lab_tls_dir }}/key.pem"
+  tasks:
+    - name: TLS directory
+      ansible.builtin.file:
+        path: "{{ lab_tls_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Read certificate SANs
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "{{ lab_cert }}"
+          - -noout
+          - -ext
+          - subjectAltName
+      register: cert_sans
+      changed_when: false
+      failed_when: false
+
+    - name: Issue lab certificate
+      ansible.builtin.command:
+        argv:
+          - mkcert
+          - -cert-file
+          - "{{ lab_cert }}"
+          - -key-file
+          - "{{ lab_key }}"
+          - git.lab.local
+          - npm.lab.local
+          - cargo.lab.local
+          - zot.lab.local
+      become: false
+      when: >-
+        cert_sans.rc != 0
+        or 'DNS:git.lab.local' not in (cert_sans.stdout | default(''))
+        or 'DNS:npm.lab.local' not in (cert_sans.stdout | default(''))
+        or 'DNS:cargo.lab.local' not in (cert_sans.stdout | default(''))
+        or 'DNS:zot.lab.local' not in (cert_sans.stdout | default(''))
+
+    - name: Private key mode
+      ansible.builtin.file:
+        path: "{{ lab_key }}"
+        mode: "0600"
+
+    - name: Locate mkcert CAROOT
+      ansible.builtin.command:
+        argv: [mkcert, -CAROOT]
+      register: caroot
+      changed_when: false
+      become: false
+
+    - name: Copy root CA next to the leaf
+      ansible.builtin.copy:
+        src: "{{ caroot.stdout | trim }}/rootCA.pem"
+        dest: "{{ lab_tls_dir }}/rootCA.pem"
+        mode: "0644"
+
+    - name: Map lab names in /etc/hosts
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} lab.local"
+        block: "192.168.130.10 git.lab.local npm.lab.local cargo.lab.local zot.lab.local"
+      become: true

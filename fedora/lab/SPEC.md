@@ -69,13 +69,17 @@
 45. As an operator, I want cloudflared to stop being the way this lab is exposed, so that lab TLS stays mkcert and lab backup stays the R2 API.
 46. As a future implementer, I want each phase to consult Context7 before writing config, so that Compose files and `registries.yaml` follow current docs.
 47. As a future implementer, I want Kellnr docs from the upstream project when Context7 has no library, so that flags are not invented.
-48. As a developer, I want Docker on the Fedora host to keep working for Minikube, so that the lab VMs do not replace the dev runtime.
-49. As a developer, I want package clients on the host (`git`, `pnpm`, `cargo`, `docker`, `helm`) to talk to the lab over the NAT network, so that I do not SSH-tunnel every command.
-50. As an operator, I want disk sizes of 100 GiB (infra) and 80 GiB (apps), so that registry caches and two legacy apps fit without resizing on day one.
+48. As a future implementer, I want guest configuration applied by Ansible from files in git, so that adding a service does not add a shell script.
+49. As a future implementer, I want VM create, start, and stop to stay the existing libvirt scripts, so that the libvirt 12 network rule and the Debian image pin stay in one place.
+50. As a future implementer, I want R2 retention as a bucket lifecycle rule, so that backup expiry is not a custom deletion script.
+51. As a developer, I want Docker on the Fedora host to keep working for Minikube, so that the lab VMs do not replace the dev runtime.
+52. As a developer, I want package clients on the host (`git`, `pnpm`, `cargo`, `docker`, `helm`) to talk to the lab over the NAT network, so that I do not SSH-tunnel every command.
+53. As an operator, I want disk sizes of 100 GiB (infra) and 80 GiB (apps), so that registry caches and two legacy apps fit without resizing on day one.
 
 ## Implementation Decisions
 
-- **Layout in git.** All lab artifacts live under `linux/fedora/lab/`: this spec, later libvirt/cloud-init assets, Compose stacks, backup scripts, and `verify.sh`. Host setup scripts stay where they are until Phase 9.
+- **Layout in git.** All lab artifacts live under `linux/fedora/lab/`: this spec, libvirt/cloud-init assets, `ansible/` (plays plus the Compose files, Caddyfile, `registries.yaml`, and unit files they install), and `verify.sh`. Host setup scripts stay where they are until Phase 9.
+- **Tools.** Use the stock tool that already owns the job. Do not add a custom installer, supervisor, or retention loop. Guest configuration is Ansible (`lab/ansible/`): an inventory of the two guests and plays `infra` and `apps`. A new service is a file in that play, not a new `.sh`. Host libvirt stays `ensure-net.sh`, `ensure-vms.sh`, `vm-up.sh`, and `vm-down.sh`. Those scripts own the libvirt 12 rule (do not redefine the network while a domain uses it) and the Debian image pin. `verify.sh` stays the acceptance check. Backup transport is `rclone`. R2 retention is a bucket lifecycle rule. Terraform, OpenTofu, and Pulumi are out for this lab: one host does not need a state file, and a domain `running` flag would start guests that `vm-down.sh` stopped. Do not reimplement the host scripts as Ansible tasks that shell out to `virsh`.
 - **Topology.** Two guests. infra-vm holds source control, CI runner, and registries. apps-vm holds k3s and the two legacy Compose apps. Minikube stays on the host and is not a substitute for apps-vm k3s, and apps-vm k3s is not a substitute for Minikube.
 - **Guest OS and size.** Debian 12. infra-vm: 4 vCPU, 8 GiB RAM, 100 GiB disk. apps-vm: 6 vCPU, 12 GiB RAM, 80 GiB disk. Host has about 62 GiB RAM; this budget leaves room for the desktop and Minikube.
 - **Virtualization.** KVM/libvirt already present (`virsh`, `qemu-system-x86_64`, libvirt daemon). `virt-manager` and the `libvirt` meta package are not installed today; Phase 1 may add them. Nested KVM is enabled on the Intel host; k3s inside the guest does not require nested virtualization.
@@ -87,7 +91,7 @@
 - **apps-vm runtimes.** k3s is the runtime for new workloads, with stock Traefik, not hostkit ingress-nginx. Docker Compose exists only for the two legacy applications, one of them PHP. Their data directories are named volumes or bind mounts on the guest disk.
 - **CI.** Act Runner on infra-vm. Deploy to apps-vm by kubeconfig (or SSH if kubeconfig-from-runner is blocked). The runner is not installed on apps-vm.
 - **Data.** Greenfield. Do not restore the current host k3s state into the guest. Anything still needed from the host cluster is copied manually before cutover.
-- **Backup.** `rclone` to Cloudflare R2. Minimum set: PostgreSQL dump, Gitea data, Verdaccio storage, Kellnr storage, Zot storage, legacy Compose volumes, k3s snapshot (SQLite/etcd as shipped by the k3s version) plus persistent volumes that apps cannot rebuild. Retention via R2 lifecycle. Secrets stay on the guest or in an encrypted file in git.
+- **Backup.** `rclone` to Cloudflare R2, installed by Ansible as a systemd timer. Minimum set: PostgreSQL dump, Gitea data, Verdaccio storage, Kellnr storage, Zot storage, legacy Compose volumes, k3s snapshot (SQLite/etcd as shipped by the k3s version) plus persistent volumes that apps cannot rebuild. Retention is an R2 bucket lifecycle rule, not a script that deletes objects. Secrets stay on the guest or in an encrypted file in git.
 - **Cutover gate.** Phase 9 runs only after `lab/verify.sh` succeeds. Then stop and disable host `k3s`, `docker-registry`, and `docker-registry-ui`. Then mark deprecated in the README: `scripts/setup/27_k3s.sh`, `scripts/setup/28_registry.sh`, `scripts/setup/31_cloudflared.sh`, and the hostkit home-cluster path. Do not delete those scripts in the cutover change. Do not touch Minikube or port 5050.
 - **Host dirt that remains on purpose.** libvirt, `/etc/hosts` lab lines, and the mkcert trust store. Application daemons for Gitea and the registries do not run on the host.
 
@@ -100,11 +104,11 @@ Phase 0 is this document. Phases 1–9 are later sessions. Before any non-trivia
 | 0 | This spec and a README pointer. No VMs. | none |
 | 1 | Finish libvirt on the host if needed. NAT network, static leases, qcow2 directory, start/shutdown helpers. | libvirt (DHCP host entries) |
 | 2 | Create both Debian 12 guests via cloud-init: user, SSH key, hostname, Docker baseline. Sizes from the table above. | cloud-init, libvirt / virt-install |
-| 3 | mkcert certs for the lab names. Install certs into the guests. Host `/etc/hosts`. | mkcert |
-| 4 | infra-vm Compose, in order: PostgreSQL + Gitea (Packages enabled), Caddy with mkcert files, Verdaccio, Kellnr, Zot, Act Runner. | Gitea, Caddy, Caddy Docker, Verdaccio, Kellnr (upstream if missing), Zot, Gitea Runner — one query per service |
-| 5 | apps-vm: k3s, `registries.yaml` (`docker.io` → Zot, private host → Gitea), Traefik Ingress names, Compose for the two legacy apps. | k3s registries, Docker Compose |
-| 6 | Runner kubeconfig to apps-vm. Smoke: npm publish, cargo publish, docker/helm push to Gitea, Pod pull through Zot. | Gitea Actions / runner; k3s pull secrets if Packages requires auth |
-| 7 | rclone remote for R2, backup jobs for the minimum set, bucket lifecycle. | rclone S3/Cloudflare, Cloudflare R2 lifecycle |
+| 3 | mkcert certs for the lab names on the host. The `infra` and `apps` plays copy them onto the guests. Host `/etc/hosts`. | mkcert, Ansible copy |
+| 4 | Compose files for infra-vm, applied by the `infra` play, in order: PostgreSQL + Gitea (Packages enabled), Caddy with mkcert files, Verdaccio, Kellnr, Zot, Act Runner. | Gitea, Caddy, Caddy Docker, Verdaccio, Kellnr (upstream if missing), Zot, Gitea Runner, Ansible docker compose — one query per service |
+| 5 | `apps` play: k3s, `registries.yaml` (`docker.io` → Zot, private host → Gitea), Traefik Ingress names, Compose for the two legacy apps. | k3s registries, Docker Compose, Ansible |
+| 6 | `infra` play installs the runner kubeconfig for apps-vm. Smoke: npm publish, cargo publish, docker/helm push to Gitea, Pod pull through Zot. | Gitea Actions / runner; k3s pull secrets if Packages requires auth |
+| 7 | Plays install the rclone remote and a systemd timer for the minimum set. Lifecycle is an R2 bucket setting. | rclone S3/Cloudflare, Cloudflare R2 lifecycle, Ansible systemd |
 | 8 | `lab/verify.sh` as the single acceptance seam. | none beyond the tools the script calls |
 | 9 | After green verify: stop host k3s and `:5000` registry units; deprecate the host scripts in the README. | none |
 
@@ -128,6 +132,8 @@ A good test checks behavior visible from the Fedora host: names resolve, HTTPS r
 - Deleting deprecated host scripts.
 - Publishing images or charts to Zot.
 - A second CI runner on apps-vm.
+- Terraform, OpenTofu, or Pulumi for this lab.
+- A new shell script per lab service, or an Ansible rewrite of `ensure-net.sh`, `ensure-vms.sh`, `vm-up.sh`, or `vm-down.sh`.
 - Issue-tracker publication. There is no `ready-for-agent` label vocabulary in this repo yet. Run `/setup-matt-pocock-skills` before moving this spec to a tracker.
 
 ## Further Notes
@@ -145,6 +151,7 @@ A good test checks behavior visible from the Fedora host: names resolve, HTTPS r
 - Two VMs cost two OS patch cycles and a network path between guests. That cost was accepted so infra can stay up while apps-vm is off, and so k3s does not share a failure domain with Gitea.
 - Split registries (Verdaccio, Kellnr, Gitea Packages, Zot) were chosen over Nexus to avoid Community Edition limits and to keep private OCI next to Git.
 - Backup to R2 replaced “copy the qcow2 to the next server” as the durability story.
+- Guest config is Ansible plus the upstream file for each service (Compose, Caddyfile, `registries.yaml`, systemd timer). A second engine for two local VMs was rejected: Terraform `running` fights `vm-down.sh`, and Ansible tasks that only call `virsh` hide the host scripts without removing them.
 
 ### When implementing, use Context7
 
@@ -169,5 +176,6 @@ Future implementation sessions must call Context7 before writing non-trivial con
 | Docker Compose | Docker Compose | resolve at implementation time | volumes, healthcheck |
 | libvirt | libvirt | resolve at implementation time | DHCP host, cloud-init |
 | mkcert | mkcert | resolve at implementation time | CAROOT, multi-SAN certificate |
+| Ansible plays | Ansible | resolve at implementation time | copy, docker compose v2, systemd timer |
 
 Preferred IDs were resolved while writing this spec. Re-resolve at implementation time if a call fails or the docs look stale.

@@ -1,0 +1,32 @@
+---
+- name: TLS directory on the guest
+  ansible.builtin.file:
+    path: /etc/lab/tls
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy certificate
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/cert.pem"
+    dest: /etc/lab/tls/cert.pem
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Copy private key
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/key.pem"
+    dest: /etc/lab/tls/key.pem
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Copy root CA
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/rootCA.pem"
+    dest: /etc/lab/tls/rootCA.pem
+    owner: root
+    group: root
+    mode: "0644"

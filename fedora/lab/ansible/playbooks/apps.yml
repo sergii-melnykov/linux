@@ -1,0 +1,7 @@
+---
+- name: Configure apps-vm
+  hosts: apps
+  become: true
+  roles:
+    - tls
+    - k3s

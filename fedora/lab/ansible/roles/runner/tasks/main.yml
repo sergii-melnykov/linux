@@ -1,0 +1,100 @@
+---
+- name: Runner directory
+  ansible.builtin.file:
+    path: /etc/lab/runner
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Runner env file state
+  ansible.builtin.stat:
+    path: /etc/lab/runner.env
+  register: runner_env
+
+- name: Generate runner env file
+  when: not runner_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, subprocess, sys
+        token = subprocess.check_output(
+            [
+                "docker-compose",
+                "-f",
+                "/etc/lab/gitea/compose.yml",
+                "exec",
+                "-T",
+                "--user",
+                "git",
+                "gitea",
+                "gitea",
+                "actions",
+                "generate-runner-token",
+            ],
+            text=True,
+        ).strip()
+        if not token:
+            sys.exit(1)
+        path = pathlib.Path("/etc/lab/runner.env")
+        path.write_text(f"GITEA_RUNNER_REGISTRATION_TOKEN={token}\n")
+        path.chmod(0o600)
+  register: runner_env_write
+  changed_when: true
+  no_log: true
+  retries: 24
+  delay: 5
+  until: runner_env_write.rc == 0
+
+- name: Runner env file mode
+  ansible.builtin.file:
+    path: /etc/lab/runner.env
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Runner config
+  ansible.builtin.copy:
+    src: config.yaml
+    dest: /etc/lab/runner/config.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Runner compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/runner/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read apps-vm kubeconfig
+  ansible.builtin.slurp:
+    src: /etc/rancher/k3s/k3s.yaml
+  delegate_to: apps-vm
+  become: true
+  register: apps_kubeconfig
+  no_log: true
+
+- name: Install runner kubeconfig
+  ansible.builtin.copy:
+    dest: /etc/lab/runner/kubeconfig
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ apps_kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://192.168.130.20:6443') }}"
+  no_log: true
+
+- name: Start Act Runner
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/runner/compose.yml
+      - up
+      - -d
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')

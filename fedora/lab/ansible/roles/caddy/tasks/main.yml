@@ -1,0 +1,56 @@
+---
+- name: Caddy directory
+  ansible.builtin.file:
+    path: /etc/lab/caddy
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Caddyfile
+  ansible.builtin.copy:
+    src: Caddyfile
+    dest: /etc/lab/caddy/Caddyfile
+    owner: root
+    group: root
+    mode: "0644"
+  register: caddyfile
+
+- name: Caddy compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/caddy/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start Caddy
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/caddy/compose.yml
+      - up
+      - -d
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: Reload Caddy
+  when: caddyfile.changed
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/caddy/compose.yml
+      - exec
+      - -T
+      - caddy
+      - caddy
+      - reload
+      - --config
+      - /etc/caddy/Caddyfile
+
+- name: Publish lab-smoke image when missing
+  ansible.builtin.import_role:
+    name: gitea
+    tasks_from: publish.yml

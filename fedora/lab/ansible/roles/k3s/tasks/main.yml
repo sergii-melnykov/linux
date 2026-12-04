@@ -1,0 +1,126 @@
+---
+- name: k3s binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/k3s
+  register: k3s_binary
+
+- name: k3s config directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: k3s registries file
+  ansible.builtin.copy:
+    src: registries.yaml
+    dest: /etc/rancher/k3s/registries.yaml
+    owner: root
+    group: root
+    mode: "0644"
+  register: registries_file
+
+- name: k3s server config
+  ansible.builtin.copy:
+    src: config.yaml
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install k3s
+  ansible.builtin.shell:
+    cmd: set -o pipefail; curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=v1.37.3+k3s1 sh -
+  args:
+    executable: /bin/bash
+    creates: /usr/local/bin/k3s
+
+- name: Restart k3s after registries.yaml change
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - restart
+      - k3s
+  when: registries_file.changed and k3s_binary.stat.exists
+
+- name: API certificate SANs
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -in
+      - /var/lib/rancher/k3s/server/tls/serving-kube-apiserver.crt
+      - -noout
+      - -ext
+      - subjectAltName
+  register: api_san
+  changed_when: false
+
+- name: Stop k3s before certificate rotate
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - stop
+      - k3s
+  when: "'192.168.130.20' not in (api_san.stdout | default(''))"
+
+- name: Rotate k3s certificates
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - certificate
+      - rotate
+  when: "'192.168.130.20' not in (api_san.stdout | default(''))"
+
+- name: Start k3s after certificate rotate
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - start
+      - k3s
+  when: "'192.168.130.20' not in (api_san.stdout | default(''))"
+
+- name: Lab registry names
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} lab.local"
+    block: "192.168.130.10 git.lab.local npm.lab.local cargo.lab.local zot.lab.local"
+
+- name: Zot pull smoke manifest
+  ansible.builtin.copy:
+    src: zot-pull.yaml
+    dest: /etc/rancher/k3s/zot-pull.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Remove previous Zot pull smoke
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - delete
+      - pod
+      - zot-pull
+      - --ignore-not-found
+  changed_when: false
+
+- name: Apply Zot pull smoke
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - apply
+      - -f
+      - /etc/rancher/k3s/zot-pull.yaml
+
+- name: Wait for Zot pull smoke
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - wait
+      - --for=jsonpath={.status.phase}=Succeeded
+      - pod/zot-pull
+      - --timeout=180s

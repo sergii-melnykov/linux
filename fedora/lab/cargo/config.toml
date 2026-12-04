@@ -1,0 +1,9 @@
+[registries.kellnr]
+index = "sparse+https://cargo.lab.local/api/v1/crates/"
+credential-provider = ["cargo:token"]
+
+[source.crates-io]
+replace-with = "kellnr-cratesio"
+
+[source.kellnr-cratesio]
+registry = "sparse+https://cargo.lab.local/api/v1/cratesio/"

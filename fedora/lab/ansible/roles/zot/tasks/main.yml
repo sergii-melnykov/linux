@@ -1,0 +1,35 @@
+---
+- name: Zot directory
+  ansible.builtin.file:
+    path: /etc/lab/zot
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Zot config
+  ansible.builtin.copy:
+    src: config.json
+    dest: /etc/lab/zot/config.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Zot compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/zot/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start Zot
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/zot/compose.yml
+      - up
+      - -d
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')

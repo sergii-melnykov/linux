@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: zot-pull
+spec:
+  restartPolicy: Never
+  containers:
+    - name: pull
+      image: docker.io/library/busybox:1.36.1
+      command: ["true"]

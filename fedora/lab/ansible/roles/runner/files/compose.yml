@@ -1,0 +1,31 @@
+services:
+  runner:
+    image: gitea/runner:6.1.0-dind
+    restart: always
+    privileged: true
+    env_file:
+      - /etc/lab/runner.env
+    environment:
+      GITEA_INSTANCE_URL: https://git.lab.local/
+      GITEA_RUNNER_NAME: infra-vm
+      GITEA_RUNNER_LABELS: ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest,ubuntu-26.04:docker://docker.gitea.com/runner-images:ubuntu-26.04,ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04,ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04
+      CONFIG_FILE: /etc/gitea-runner/config.yaml
+    extra_hosts:
+      - "git.lab.local:192.168.130.10"
+    volumes:
+      - runner:/data
+      - runner-docker:/var/lib/docker
+      - /etc/lab/runner/config.yaml:/etc/gitea-runner/config.yaml:ro
+      - /etc/lab/tls/rootCA.pem:/etc/gitea-runner/ca.crt:ro
+      - /etc/lab/runner/kubeconfig:/etc/gitea-runner/kubeconfig:ro
+    networks:
+      - lab-infra
+
+networks:
+  lab-infra:
+    external: true
+    name: lab-infra
+
+volumes:
+  runner:
+  runner-docker:

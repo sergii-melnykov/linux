@@ -1,0 +1,21 @@
+services:
+  caddy:
+    image: caddy:2.11.7-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /etc/lab/caddy:/etc/caddy:ro
+      - /etc/lab/tls:/etc/lab/tls:ro
+      - caddy:/data
+    networks:
+      - lab-infra
+
+networks:
+  lab-infra:
+    external: true
+    name: lab-infra
+
+volumes:
+  caddy:

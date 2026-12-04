@@ -1,0 +1,19 @@
+git.lab.local {
+	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
+	reverse_proxy gitea:3000
+}
+
+npm.lab.local {
+	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
+	reverse_proxy verdaccio:4873
+}
+
+cargo.lab.local {
+	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
+	reverse_proxy kellnr:8000
+}
+
+zot.lab.local {
+	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
+	reverse_proxy zot:5000
+}
