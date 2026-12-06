@@ -84,7 +84,6 @@ echo "   sudo hostkit cluster up                          # start k3s + ingress-
 echo ""
 echo "   Reset cluster (wipes all workloads + local-path data, then recreates):"
 echo "   sudo hostkit cluster reset --force --up"
-echo "   # or from app-skeleton: sudo ./bootstrap-scripts/prod/reset-k3s.sh --force"
 echo ""
 echo "   Redeploy after reset:"
 echo "   cd langfuse-platform && ./deploy.sh --reset-data --force"

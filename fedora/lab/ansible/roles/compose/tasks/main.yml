@@ -1,0 +1,261 @@
+---
+- name: Docker Compose
+  ansible.builtin.apt:
+    name: docker-compose
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Docker group
+  ansible.builtin.group:
+    name: docker
+    state: present
+
+- name: Deploy group
+  ansible.builtin.group:
+    name: deploy
+    state: present
+
+- name: Deploy user
+  ansible.builtin.user:
+    name: deploy
+    group: deploy
+    groups: docker
+    append: true
+    shell: /bin/bash
+    create_home: true
+
+- name: Deploy SSH key
+  ansible.builtin.authorized_key:
+    user: deploy
+    state: present
+    key: "{{ lookup('file', lookup('env', 'HOME') + '/.local/share/lab/deploy.pub') }}"
+
+- name: Compose directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/lab/nadom
+    - /etc/lab/nadom/db-init
+    - /etc/lab/notebook
+    - /etc/docker/certs.d/git.lab.local
+    - /etc/docker/certs.d/zot.lab.local
+
+- name: Nadom env file state
+  ansible.builtin.stat:
+    path: /etc/lab/nadom.env
+  register: nadom_env
+
+- name: Generate nadom env file
+  when: not nadom_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, secrets
+        path = pathlib.Path("/etc/lab/nadom.env")
+        db = secrets.token_hex(24)
+        root = secrets.token_hex(24)
+        lines = [
+            "APP_TAG=pending",
+            "SITE_URL=https://nadom.lab.local/",
+            "OLD_SITE_URL=https://housemaster.od.ua/",
+            "DB_DATABASE=opencart",
+            "DB_USERNAME=opencart",
+            f"DB_PASSWORD={db}",
+            f"DB_ROOT_PASSWORD={root}",
+            "DB_PREFIX=m_",
+            "MYSQL_DATABASE=opencart",
+            "MYSQL_USER=opencart",
+            f"MYSQL_PASSWORD={db}",
+            f"MYSQL_ROOT_PASSWORD={root}",
+            "",
+        ]
+        path.write_text("\n".join(lines))
+  no_log: true
+
+- name: Notebook env file state
+  ansible.builtin.stat:
+    path: /etc/lab/notebook.env
+  register: notebook_env
+
+- name: Generate notebook env file
+  when: not notebook_env.stat.exists
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, secrets
+        path = pathlib.Path("/etc/lab/notebook.env")
+        lines = [
+            "APP_TAG=pending",
+            f"SECRET_KEY={secrets.token_hex(32)}",
+            "POSTGRES_USER=postgres",
+            "POSTGRES_DB=postgres",
+            f"POSTGRES_PASSWORD={secrets.token_hex(24)}",
+            "",
+        ]
+        path.write_text("\n".join(lines))
+  no_log: true
+
+- name: Env file mode
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: deploy
+    mode: "0660"
+  loop:
+    - /etc/lab/nadom.env
+    - /etc/lab/notebook.env
+
+- name: Nadom compose file
+  ansible.builtin.copy:
+    src: nadom-compose.yml
+    dest: /etc/lab/nadom/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Notebook compose file
+  ansible.builtin.copy:
+    src: notebook-compose.yml
+    dest: /etc/lab/notebook/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Nadom MariaDB config
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/projects/master-nadom/docker/mysql/my.cnf"
+    dest: /etc/lab/nadom/my.cnf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Nadom database init
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/projects/master-nadom/docker/db-init/"
+    dest: /etc/lab/nadom/db-init/
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Nadom database init scripts
+  ansible.builtin.file:
+    path: /etc/lab/nadom/db-init/99-fix-urls.sh
+    mode: "0755"
+
+- name: Notebook nginx config
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/projects/notebook/nginx/nginx.conf"
+    dest: /etc/lab/notebook/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Notebook backup env
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/projects/notebook/deploy/backup.env"
+    dest: /etc/lab/notebook-backup.env
+    owner: root
+    group: deploy
+    mode: "0640"
+
+- name: Registry name on the guest
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} lab-registry"
+    block: "192.168.130.10 git.lab.local zot.lab.local"
+
+- name: Docker Hub mirror
+  ansible.builtin.copy:
+    src: daemon.json
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Registry CA for the guest docker daemon
+  ansible.builtin.copy:
+    src: /etc/lab/tls/rootCA.pem
+    dest: /etc/docker/certs.d/git.lab.local/ca.crt
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Zot CA for the guest docker daemon
+  ansible.builtin.copy:
+    src: /etc/lab/tls/rootCA.pem
+    dest: /etc/docker/certs.d/zot.lab.local/ca.crt
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Compose namespace
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - create
+      - namespace
+      - compose
+      - --dry-run=client
+      - -o
+      - yaml
+  register: compose_namespace
+  changed_when: false
+
+- name: Apply compose namespace
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - apply
+      - -f
+      - -
+    stdin: "{{ compose_namespace.stdout }}"
+  register: namespace_apply
+  changed_when: namespace_apply.stdout is search('created|configured')
+
+- name: Ingress TLS secret
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - -c
+      - >-
+        /usr/local/bin/k3s kubectl -n compose create secret tls lab-tls
+        --cert=/etc/lab/tls/cert.pem
+        --key=/etc/lab/tls/key.pem
+        --dry-run=client -o yaml
+        | /usr/local/bin/k3s kubectl apply -f -
+  register: tls_secret
+  changed_when: tls_secret.stdout is search('created|configured')
+
+- name: Ingress manifest
+  ansible.builtin.copy:
+    src: ingress.yaml
+    dest: /etc/lab/compose-ingress.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply Ingress
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - apply
+      - -f
+      - /etc/lab/compose-ingress.yaml
+  register: ingress_apply
+  changed_when: ingress_apply.stdout is search('created|configured')

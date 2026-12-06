@@ -1,0 +1,464 @@
+---
+- name: Install Fedora workstation packages
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+  vars:
+    login_user: "{{ lookup('env', 'SUDO_USER') | default(lookup('env', 'USER'), true) }}"
+
+  tasks:
+    - name: Update installed packages
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+      tags: [update]
+
+    - name: Enable RPM Fusion
+      ansible.builtin.dnf:
+        name:
+          - "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-{{ ansible_distribution_version }}.noarch.rpm"
+          - "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-{{ ansible_distribution_version }}.noarch.rpm"
+        state: present
+        disable_gpg_check: true
+      tags: [rpm_fusion, nvidia]
+
+    - name: Install CLI tools
+      ansible.builtin.dnf:
+        name:
+          - wget
+          - unzip
+          - xclip
+          - jq
+          - yq
+        state: present
+      tags: [tools]
+
+    - name: Install Git
+      ansible.builtin.dnf:
+        name: git
+        state: present
+      tags: [git]
+
+    - name: Read Git settings
+      ansible.builtin.command:
+        argv: [git, config, --global, --get, "{{ item.key }}"]
+      loop:
+        - { key: init.defaultBranch, value: main }
+        - { key: pull.rebase, value: "false" }
+        - { key: core.editor, value: vim }
+        - { key: color.ui, value: auto }
+      register: git_settings
+      changed_when: false
+      failed_when: false
+      become_user: "{{ login_user }}"
+      tags: [git]
+
+    - name: Apply Git settings
+      ansible.builtin.command:
+        argv: [git, config, --global, "{{ item.item.key }}", "{{ item.item.value }}"]
+      loop: "{{ git_settings.results }}"
+      when: (item.stdout | default('') | trim) != (item.item.value | string)
+      become_user: "{{ login_user }}"
+      tags: [git]
+
+    - name: Import the Microsoft RPM key
+      ansible.builtin.rpm_key:
+        state: present
+        key: https://packages.microsoft.com/keys/microsoft.asc
+      tags: [vscode]
+
+    - name: Enable the Visual Studio Code repository
+      ansible.builtin.yum_repository:
+        name: code
+        description: Visual Studio Code
+        baseurl: https://packages.microsoft.com/yumrepos/vscode
+        enabled: true
+        gpgcheck: true
+        gpgkey: https://packages.microsoft.com/keys/microsoft.asc
+      tags: [vscode]
+
+    - name: Install Visual Studio Code
+      ansible.builtin.dnf:
+        name: code
+        state: present
+        update_cache: true
+      tags: [vscode]
+
+    - name: Install the Fedora workstation repository package
+      ansible.builtin.dnf:
+        name: fedora-workstation-repositories
+        state: present
+      tags: [chrome]
+
+    - name: Enable the Google Chrome repository
+      ansible.builtin.lineinfile:
+        path: /etc/yum.repos.d/google-chrome.repo
+        regexp: '^enabled\s*='
+        line: enabled=1
+      tags: [chrome]
+
+    - name: Install Google Chrome
+      ansible.builtin.dnf:
+        name: google-chrome-stable
+        state: present
+        update_cache: true
+      tags: [chrome]
+
+    - name: Find installed Docker packages that conflict with Docker CE
+      ansible.builtin.command:
+        argv: [rpm, -q, "{{ item }}"]
+      loop:
+        - docker
+        - docker-client
+        - docker-client-latest
+        - docker-common
+        - docker-latest
+        - docker-latest-logrotate
+        - docker-logrotate
+        - docker-selinux
+        - docker-engine-selinux
+        - docker-engine
+      register: conflicting_docker
+      changed_when: false
+      failed_when: false
+      tags: [docker]
+
+    - name: Remove Docker packages that conflict with Docker CE
+      ansible.builtin.dnf:
+        name: "{{ conflicting_docker.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+        state: absent
+      when: conflicting_docker.results | selectattr('rc', 'equalto', 0) | list | length > 0
+      tags: [docker]
+
+    - name: Enable the Docker CE repository
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/fedora/docker-ce.repo
+        dest: /etc/yum.repos.d/docker-ce.repo
+        mode: "0644"
+      tags: [docker]
+
+    - name: Import the Docker RPM key
+      ansible.builtin.rpm_key:
+        state: present
+        key: https://download.docker.com/linux/fedora/gpg
+      tags: [docker]
+
+    - name: Install Docker Engine
+      ansible.builtin.dnf:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+      tags: [docker]
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+      tags: [docker]
+
+    - name: Add the login user to the docker group
+      ansible.builtin.user:
+        name: "{{ login_user }}"
+        groups: docker
+        append: true
+      when: login_user != 'root'
+      tags: [docker]
+
+    - name: Install Viber
+      ansible.builtin.dnf:
+        name: https://download.cdn.viber.com/cdn/desktop/Linux/viber.rpm
+        state: present
+        disable_gpg_check: true
+      tags: [viber]
+
+    - name: Install Flatpak
+      ansible.builtin.dnf:
+        name: flatpak
+        state: present
+      tags: [telegram]
+
+    - name: List per-user Flatpak remotes
+      ansible.builtin.command:
+        argv: [flatpak, remotes, --user]
+      register: flatpak_remotes
+      changed_when: false
+      failed_when: false
+      become_user: "{{ login_user }}"
+      tags: [telegram]
+
+    - name: Add the per-user Flathub remote
+      ansible.builtin.command:
+        argv:
+          - flatpak
+          - remote-add
+          - --user
+          - --if-not-exists
+          - flathub
+          - https://flathub.org/repo/flathub.flatpakrepo
+      when: "'flathub' not in flatpak_remotes.stdout"
+      become_user: "{{ login_user }}"
+      tags: [telegram]
+
+    - name: Check the Telegram Flatpak
+      ansible.builtin.command:
+        argv: [flatpak, info, --user, org.telegram.desktop]
+      register: telegram_flatpak
+      changed_when: false
+      failed_when: false
+      become_user: "{{ login_user }}"
+      tags: [telegram]
+
+    - name: Install Telegram
+      ansible.builtin.command:
+        argv: [flatpak, install, --user, -y, flathub, org.telegram.desktop]
+      when: telegram_flatpak.rc != 0
+      become_user: "{{ login_user }}"
+      tags: [telegram]
+
+    - name: Install pciutils
+      ansible.builtin.dnf:
+        name: pciutils
+        state: present
+      tags: [nvidia]
+
+    - name: Detect an NVIDIA GPU
+      ansible.builtin.command:
+        argv: [lspci]
+      register: pci_devices
+      changed_when: false
+      tags: [nvidia]
+
+    - name: Record NVIDIA GPU presence
+      ansible.builtin.set_fact:
+        nvidia_gpu: "{{ 'nvidia' in (pci_devices.stdout | lower) }}"
+      tags: [nvidia]
+
+    - name: Install NVIDIA drivers
+      ansible.builtin.dnf:
+        name:
+          - akmod-nvidia
+          - xorg-x11-drv-nvidia-cuda
+        state: present
+      register: nvidia_drivers
+      when: nvidia_gpu | bool
+      tags: [nvidia]
+
+    - name: Build NVIDIA kernel modules
+      ansible.builtin.command:
+        argv: [akmods, --force]
+      when:
+        - nvidia_gpu | bool
+        - nvidia_drivers is changed
+      tags: [nvidia]
+
+    - name: Enable the NVIDIA container toolkit repository
+      ansible.builtin.get_url:
+        url: https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo
+        dest: /etc/yum.repos.d/nvidia-container-toolkit.repo
+        mode: "0644"
+      when: nvidia_gpu | bool
+      tags: [nvidia]
+
+    - name: See whether the conflicting NVIDIA toolkit package is installed
+      ansible.builtin.command:
+        argv: [rpm, -q, golang-github-nvidia-container-toolkit]
+      register: old_nvidia_toolkit
+      changed_when: false
+      failed_when: false
+      when: nvidia_gpu | bool
+      tags: [nvidia]
+
+    - name: Remove the conflicting NVIDIA container toolkit package
+      ansible.builtin.dnf:
+        name: golang-github-nvidia-container-toolkit
+        state: absent
+      when: (nvidia_gpu | bool) and (old_nvidia_toolkit.rc | default(1) == 0)
+      tags: [nvidia]
+
+    - name: Install the NVIDIA container toolkit
+      ansible.builtin.dnf:
+        name: nvidia-container-toolkit
+        state: present
+        update_cache: true
+      when: nvidia_gpu | bool
+      tags: [nvidia]
+
+    - name: Read the Docker daemon configuration
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_daemon
+      failed_when: false
+      when: nvidia_gpu | bool
+      tags: [nvidia]
+
+    - name: Point Docker at the NVIDIA runtime
+      ansible.builtin.command:
+        argv: [nvidia-ctk, runtime, configure, --runtime=docker]
+      when:
+        - nvidia_gpu | bool
+        - "'nvidia' not in (docker_daemon.content | default('') | b64decode)"
+      notify: Restart Docker
+      tags: [nvidia]
+
+    - name: See whether the Wireshark RPM is installed
+      ansible.builtin.command:
+        argv: [rpm, -q, wireshark-qt]
+      register: wireshark_rpm_installed
+      changed_when: false
+      failed_when: false
+      tags: [wireshark]
+
+    - name: See whether the Wireshark RPM is available
+      ansible.builtin.command:
+        argv: [dnf, list, --available, wireshark-qt]
+      register: wireshark_rpm_available
+      changed_when: false
+      failed_when: false
+      when: wireshark_rpm_installed.rc != 0
+      tags: [wireshark]
+
+    - name: Choose the Wireshark package source
+      ansible.builtin.set_fact:
+        wireshark_from_rpm: "{{ wireshark_rpm_installed.rc == 0 or (wireshark_rpm_available.rc | default(1) == 0 and 'wireshark-qt' in (wireshark_rpm_available.stdout | default(''))) }}"
+      tags: [wireshark]
+
+    - name: Install Wireshark
+      ansible.builtin.dnf:
+        name:
+          - wireshark-qt
+          - wireshark-cli
+        state: present
+      when: wireshark_from_rpm | bool
+      tags: [wireshark]
+
+    - name: Add the login user to the wireshark group
+      ansible.builtin.user:
+        name: "{{ login_user }}"
+        groups: wireshark
+        append: true
+      when:
+        - wireshark_from_rpm | bool
+        - login_user != 'root'
+      tags: [wireshark]
+
+    - name: Install Flatpak for the Wireshark fallback
+      ansible.builtin.dnf:
+        name: flatpak
+        state: present
+      when: not (wireshark_from_rpm | bool)
+      tags: [wireshark]
+
+    - name: List per-user Flatpak remotes for Wireshark
+      ansible.builtin.command:
+        argv: [flatpak, remotes, --user]
+      register: wireshark_remotes
+      changed_when: false
+      failed_when: false
+      become_user: "{{ login_user }}"
+      when: not (wireshark_from_rpm | bool)
+      tags: [wireshark]
+
+    - name: Add the per-user Flathub remote for Wireshark
+      ansible.builtin.command:
+        argv:
+          - flatpak
+          - remote-add
+          - --user
+          - --if-not-exists
+          - flathub
+          - https://flathub.org/repo/flathub.flatpakrepo
+      become_user: "{{ login_user }}"
+      when:
+        - not (wireshark_from_rpm | bool)
+        - "'flathub' not in wireshark_remotes.stdout"
+      tags: [wireshark]
+
+    - name: Check the Wireshark Flatpak
+      ansible.builtin.command:
+        argv: [flatpak, info, --user, org.wireshark.Wireshark]
+      register: wireshark_flatpak
+      changed_when: false
+      failed_when: false
+      become_user: "{{ login_user }}"
+      when: not (wireshark_from_rpm | bool)
+      tags: [wireshark]
+
+    - name: Install the Wireshark Flatpak
+      ansible.builtin.command:
+        argv: [flatpak, install, --user, -y, flathub, org.wireshark.Wireshark]
+      become_user: "{{ login_user }}"
+      when:
+        - not (wireshark_from_rpm | bool)
+        - wireshark_flatpak.rc != 0
+      tags: [wireshark]
+
+    - name: Install mkcert
+      ansible.builtin.dnf:
+        name:
+          - mkcert
+          - nss-tools
+        state: present
+      tags: [mkcert]
+
+    - name: Install the mkcert local CA for the login user
+      ansible.builtin.command:
+        argv: [mkcert, -install]
+      register: mkcert_ca
+      changed_when: "'now installed' in ((mkcert_ca.stdout ~ mkcert_ca.stderr) | lower)"
+      become_user: "{{ login_user }}"
+      when: login_user != 'root'
+      tags: [mkcert]
+
+    - name: Stat the legacy Cloudflare repo file
+      ansible.builtin.stat:
+        path: /etc/yum.repos.d/cloudflare.repo
+      register: legacy_cloudflare_repo
+      tags: [cloudflared]
+
+    - name: Read the legacy Cloudflare repo file
+      ansible.builtin.slurp:
+        src: /etc/yum.repos.d/cloudflare.repo
+      register: legacy_cloudflare_body
+      when: legacy_cloudflare_repo.stat.exists
+      tags: [cloudflared]
+
+    - name: Remove an invalid legacy Cloudflare repo file
+      ansible.builtin.file:
+        path: /etc/yum.repos.d/cloudflare.repo
+        state: absent
+      when:
+        - legacy_cloudflare_repo.stat.exists
+        - (legacy_cloudflare_body.content | default('') | b64decode) is not search('(?m)^\[.+\]')
+      tags: [cloudflared]
+
+    - name: Enable the cloudflared repository
+      ansible.builtin.yum_repository:
+        name: cloudflared-stable
+        file: cloudflared
+        description: cloudflared-stable
+        baseurl: https://pkg.cloudflare.com/cloudflared/rpm
+        enabled: true
+        gpgcheck: true
+        gpgkey: https://pkg.cloudflare.com/cloudflare-ascii-pubkey.gpg
+      tags: [cloudflared]
+
+    - name: Install cloudflared
+      ansible.builtin.dnf:
+        name: cloudflared
+        state: present
+        update_cache: true
+      tags: [cloudflared]
+
+  handlers:
+    - name: Restart Docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+      tags: [always, nvidia]

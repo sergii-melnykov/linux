@@ -36,8 +36,14 @@ for needle in (
     "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04",
     "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04",
     "git.lab.local:192.168.130.10",
+    "zot.lab.local:192.168.130.10",
+    "npm.lab.local:192.168.130.10",
     "/etc/lab/runner/config.yaml:/etc/gitea-runner/config.yaml:ro",
+    "/etc/lab/runner/daemon.json:/etc/docker/daemon.json:ro",
     "/etc/lab/tls/rootCA.pem:/etc/gitea-runner/ca.crt:ro",
+    "/etc/lab/tls/rootCA.pem:/etc/docker/certs.d/git.lab.local/ca.crt:ro",
+    "/etc/lab/tls/rootCA.pem:/etc/docker/certs.d/zot.lab.local/ca.crt:ro",
+    "/etc/lab/runner/ca-bundle.crt:/etc/lab/runner/ca-bundle.crt:ro",
     "runner:/data",
     "runner-docker:/var/lib/docker",
     "/etc/lab/runner.env",
@@ -75,6 +81,9 @@ for needle in (
     "until:",
     "dest: /etc/lab/runner/compose.yml",
     "dest: /etc/lab/runner/config.yaml",
+    "dest: /etc/lab/runner/daemon.json",
+    "src: daemon.json",
+    "cat /etc/ssl/certs/ca-certificates.crt /etc/lab/tls/rootCA.pem > /etc/lab/runner/ca-bundle.crt",
     "docker-compose",
     "/etc/lab/runner/compose.yml",
     "/etc/lab/gitea/compose.yml",
@@ -125,6 +134,28 @@ for needle in (
 
 if config and "/etc/gitea-runner/kubeconfig:/home/runner/.kube/config:ro" not in config:
     errors.append("config.yaml missing the kubeconfig volume")
+
+if config and "/etc/lab/runner/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro" not in config:
+    errors.append("config.yaml missing the job CA bundle volume")
+
+if config and "--add-host=git.lab.local:192.168.130.10" not in config:
+    errors.append("config.yaml missing git.lab.local add-host")
+
+if config and "--add-host=zot.lab.local:192.168.130.10" not in config:
+    errors.append("config.yaml missing zot.lab.local add-host")
+
+if config and "--add-host=npm.lab.local:192.168.130.10" not in config:
+    errors.append("config.yaml missing npm.lab.local add-host")
+
+daemon = text("ansible/roles/runner/files/daemon.json")
+if daemon and '"registry-mirrors": ["https://zot.lab.local"]' not in daemon:
+    errors.append("daemon.json does not mirror Docker Hub through Zot")
+
+if tasks:
+    daemon_at = tasks.find("dest: /etc/lab/runner/daemon.json")
+    start_at = tasks.find("name: Start Act Runner")
+    if daemon_at < 0 or start_at < 0 or daemon_at > start_at:
+        errors.append("tasks/main.yml writes daemon.json after the runner starts")
 
 if play:
     order = (

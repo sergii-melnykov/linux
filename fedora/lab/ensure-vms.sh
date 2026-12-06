@@ -52,6 +52,10 @@ if ! "${VIRSH[@]}" uri >/dev/null 2>&1; then
   exit 1
 fi
 
+if systemctl cat virtqemud.service >/dev/null 2>&1; then
+  systemctl enable virtqemud.service
+fi
+
 network_active() {
   local info
   info="$("${VIRSH[@]}" net-info "${NETWORK}" 2>/dev/null || true)"
@@ -186,6 +190,15 @@ ethernets:
 EOF
 }
 
+mark_autostart() {
+  local name="$1"
+  if [[ "${name}" == "infra-vm" ]]; then
+    "${VIRSH[@]}" autostart "${name}"
+  else
+    "${VIRSH[@]}" autostart --disable "${name}"
+  fi
+}
+
 ensure_guest() {
   local name="$1" vcpus="$2" memory="$3" disk_gib="$4" mac="$5" ip="$6"
   local disk="${IMAGES_DIR}/${name}.qcow2"
@@ -200,6 +213,7 @@ ensure_guest() {
     if [[ "${state}" != "running" ]]; then
       "${VIRSH[@]}" start "${name}"
     fi
+    mark_autostart "${name}"
     return 0
   fi
 
@@ -221,7 +235,7 @@ ensure_guest() {
   write_network_config "${network_config}"
 
   # virt-install(1): user-data= replaces generated user-data, so disable=on is ignored.
-  # Do not autostart the domain. vm-up.sh starts guests that are already defined.
+  # Autostart is set afterwards: infra-vm only. virt-install stays without --autostart.
   if ! virt-install \
     --connect qemu:///system \
     --name "${name}" \
@@ -239,6 +253,7 @@ ensure_guest() {
     echo "virt-install failed for ${name}" >&2
     exit 1
   fi
+  mark_autostart "${name}"
   echo "domain ${name} started; DHCP lease ${ip}"
 }
 

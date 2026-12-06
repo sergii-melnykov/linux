@@ -62,9 +62,27 @@ for needle in (
     "iptables -C FORWARD",
     "-i \"${BRIDGE}\" -j ACCEPT",
     "-o \"${BRIDGE}\" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
+    "earlier nftables hook is not final",
 ):
     if needle not in fwd:
         errors.append(f"allow-forward.sh missing {needle!r}")
+
+ensure_net = (root / "ensure-net.sh").read_text()
+for needle in (
+    "/usr/local/sbin/lab-allow-forward.sh",
+    "ExecStartPost=/usr/local/sbin/lab-allow-forward.sh",
+):
+    if needle not in ensure_net:
+        errors.append(f"ensure-net.sh missing {needle!r}")
+
+vms = (root / "ensure-vms.sh").read_text()
+for needle in (
+    'if [[ "${name}" == "infra-vm" ]]; then\n    "${VIRSH[@]}" autostart "${name}"',
+    '"${VIRSH[@]}" autostart --disable "${name}"',
+    "systemctl enable virtqemud.service",
+):
+    if needle not in vms:
+        errors.append(f"ensure-vms.sh missing {needle!r}")
 
 if errors:
     print("\n".join(errors), file=sys.stderr)

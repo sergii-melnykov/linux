@@ -66,13 +66,17 @@ Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md
 
 #### Lab VMs
 
-Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Legacy Compose apps and phases 7–9 are not done. Spec: [lab/SPEC.md](lab/SPEC.md).
+Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Phase 7 installs `rclone` and `lab-backup.timer` (03:00, `Persistent=true`) on both guests. The timer runs `rclone copy` of a PostgreSQL dump, the Gitea, Verdaccio, Kellnr, and Zot volumes, a k3s SQLite `.backup`, and `/var/lib/rancher/k3s/storage` to `r2:lab-backup/lab/<guest>/<timestamp>/`. Object expiry is an R2 lifecycle rule on prefix `lab/` (30 days, abort incomplete multipart uploads after 7 days), applied from infra-vm with `aws s3api put-bucket-lifecycle-configuration`. Phase 8 is `bash lab/verify.sh` on the host. It checks `getent hosts` for the six lab names, HTTPS to Gitea, Verdaccio, Kellnr `/api/v1/health`, and Zot `/v2/` using `~/.local/share/lab/tls/rootCA.pem`, `kubectl get nodes` against `https://192.168.130.20:6443`, that every service in `/etc/lab/nadom/compose.yml` and `/etc/lab/notebook/compose.yml` is running, and that `rclone lsf` on infra-vm lists an object under `r2:lab-backup/lab/infra` and `r2:lab-backup/lab/apps`. It does not start a backup. Phase 9 installs `cloudflared` on apps-vm for `housemaster.od.ua` and `notebook.me1a.fyi`. The dashboard move is still manual. Phase 10 is not done. Spec: [lab/SPEC.md](lab/SPEC.md).
 
 Phase 1 is the libvirt NAT network `lab` (`192.168.130.0/24`, bridge `virbr-lab`). Static DHCP: `infra-vm` `192.168.130.10`, `apps-vm` `192.168.130.20`. The `default` network is unchanged.
 
-Phase 2 creates both guests from the Debian 12 generic cloud image. The guest login is `$SUDO_USER` with `~/.ssh/id_ed25519.pub`. Domains are not autostarted.
+Phase 2 creates both guests from the Debian 12 generic cloud image. The guest login is `$SUDO_USER` with `~/.ssh/id_ed25519.pub`. infra-vm autostarts with the host. apps-vm starts only from `vm-up.sh`.
 
 Phase 3 issues one mkcert certificate for `git.lab.local`, `npm.lab.local`, `cargo.lab.local`, and `zot.lab.local`, maps those names to `192.168.130.10` in `/etc/hosts`, and copies `cert.pem`, `key.pem`, and `rootCA.pem` to `/etc/lab/tls` on each guest. Files stay in `~/.local/share/lab/tls`. Run the plays as the login user so mkcert uses that user's CA, not root's.
+
+Before `infra.yml` or `apps.yml`, put `/etc/lab/backup/rclone.conf` on each guest, mode `0600`. Start from `lab/ansible/roles/backup/files/rclone.conf.example` and replace `ACCESS_KEY`, `SECRET_ACCESS_KEY`, and `ACCOUNT_ID`. The play fails if that file is missing. Keep the filled file on the guest. Do not put it in git or in the Fedora home directory.
+
+Before `apps.yml` can finish, put `/etc/lab/tunnel/token` on apps-vm, mode `0600`. Start from `lab/ansible/roles/tunnel/files/token.example` and replace the placeholder with the token of a new remotely managed Cloudflare tunnel. The play fails if that file is missing. Keep the filled file on the guest. Do not put it in git. The play installs `cloudflared` and publishes `127.0.0.1:9002` and `127.0.0.1:9001`. In the Cloudflare dashboard, point `housemaster.od.ua` at `http://127.0.0.1:9002` and `notebook.me1a.fyi` at `http://127.0.0.1:9001`, then remove only those two hostnames from the host tunnel. Leave the host `cloudflared` unit running.
 
 ```bash
 sudo bash lab/ensure-net.sh   # define, start, autostart; image dir; FORWARD accept for virbr-lab
@@ -81,13 +85,14 @@ sudo bash lab/vm-up.sh        # virsh start both guests
 sudo bash lab/vm-down.sh      # virsh shutdown both guests
 cd lab/ansible
 ansible-playbook playbooks/host.yml --ask-become-pass   # mkcert + /etc/hosts
-ansible-playbook playbooks/infra.yml                    # copy TLS to infra-vm
-ansible-playbook playbooks/apps.yml                     # TLS and k3s on apps-vm
+ansible-playbook playbooks/infra.yml                    # TLS, registries, runner, R2 backup
+ansible-playbook playbooks/apps.yml                     # TLS, k3s, Compose, R2 backup, cloudflared
+bash lab/verify.sh                                          # DNS, HTTPS, node Ready, Compose up, R2 objects
 ```
 
 #### Kubernetes Deployment (home-server prod)
 
-These scripts install **client tools and host prerequisites** (k3s binary, mise stack, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. App deploys (e.g. [app-skeleton/deploy-prod.sh](https://github.com/sergii-melnykov/app-skeleton)) assume that cluster is up. The local registry is provisioned separately and is not app-specific.
+These scripts install **client tools and host prerequisites** (k3s binary, mise stack, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. The local registry is provisioned separately and is not app-specific. app-skeleton does not deploy onto this cluster and does not install k3s.
 
 | Script | What it does |
 |--------|--------------|
@@ -116,21 +121,9 @@ If the cluster was created before node-name pinning or node identity drifted, re
 
 ```bash
 sudo hostkit cluster reset --force --up
-# from app-skeleton:
-sudo ./bootstrap-scripts/prod/reset-k3s.sh --force
-./deploy-prod.sh
 ```
 
-`deploy-prod.sh` verifies the Ready node matches `K3S_NODE_NAME` before deploy.
-
-**From the app-skeleton repo:**
-
-```bash
-cp k8s/helm/app-skeleton/values-prod-secrets.yaml.example k8s/helm/app-skeleton/values-prod-secrets.yaml
-./deploy-prod.sh
-```
-
-(`setup-k3s.sh` wraps `hostkit cluster up`; `reset-k3s.sh` wipes and recreates the cluster.)
+`hostkit cluster reset --force --up` wipes and recreates the cluster.
 
 **Host prep in `27_k3s.sh`:**
 
@@ -188,21 +181,6 @@ Installed by `30_hostkit.sh` to `/usr/local/bin/hostkit`. App-agnostic; any proj
 sudo hostkit tunnel install --token YOUR_TUNNEL_TOKEN
 ```
 
-Config mode and Porkbun CNAME steps: see app-skeleton `docs/how-to-expose-app-publicly.md`.
-
-#### app-skeleton: customer app by IP (k3s)
-
-For the home-server k3s deploy, use app-skeleton's LAN setup (ingress + TLS + CORS by IP):
-
-```bash
-cd app-skeleton
-sudo ./bootstrap-scripts/prod/setup-lan-access.sh   # opens :443, writes values-prod-lan.yaml
-./deploy-prod.sh
-```
-
-Then open `https://<lan-ip>/` from any device on the same Wi‑Fi (accept the browser cert warning).
-See `app-skeleton/bootstrap-scripts/prod/LAN-ACCESS.md` for details and limitations.
-
 ### Applications
 
 - **Google Chrome** - Web browser
@@ -248,6 +226,19 @@ cd linux/fedora
 sudo bash setup.sh
 ```
 
+### Option 2: Package installs with Ansible
+
+`setup.sh` remains the full entrypoint. [`ansible/workstation.yml`](ansible/workstation.yml) installs the package subset: DNF packages, repos, Flatpak, Docker, and NVIDIA drivers. Needs the `ansible-core` package (`sudo dnf install -y ansible-core`). Run it as the login user.
+
+```bash
+cd linux/fedora/ansible
+ansible-playbook workstation.yml --ask-become-pass
+```
+
+One group: `ansible-playbook workstation.yml --ask-become-pass --tags docker`.
+
+Tags: `update`, `rpm_fusion`, `tools`, `git`, `vscode`, `chrome`, `docker`, `viber`, `telegram`, `nvidia`, `wireshark`, `mkcert`, `cloudflared`. The `nvidia` tag also enables RPM Fusion. Skip the full upgrade with `--skip-tags update`. Log out and back in after the `docker` or `wireshark` tags so the new group membership applies.
+
 ### Upgrade container / K8s toolchain
 
 After initial setup, bump Docker, mise (global pinned tools from [`config/mise-global.toml`](config/mise-global.toml)), and k3s:
@@ -263,7 +254,7 @@ kubectl / Helm / Minikube / helmfile versions change by editing [`config/mise-gl
 
 ## 📋 Script Execution Order
 
-The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired numbers). The order is optimized for dependencies:
+The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired numbers). The order is optimized for dependencies. Package steps in this list also have tags in [`ansible/workstation.yml`](ansible/workstation.yml). `setup.sh` still runs the bash scripts.
 
 1. **00_update.sh** - System updates
 2. **01_rpm_fusion.sh** - Third-party repositories

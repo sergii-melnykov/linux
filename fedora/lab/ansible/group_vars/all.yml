@@ -2,3 +2,7 @@
 ansible_user: "{{ lookup('env', 'USER') }}"
 ansible_ssh_private_key_file: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519"
 lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
+lab_r2_bucket: lab-backup
+lab_r2_prefix: lab
+lab_backup_expire_days: 30
+lab_backup_abort_multipart_days: 7

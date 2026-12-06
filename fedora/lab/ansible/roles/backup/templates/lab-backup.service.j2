@@ -1,0 +1,10 @@
+[Unit]
+Description=Lab backup to R2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=LAB_R2_BUCKET={{ lab_r2_bucket }}
+Environment=LAB_R2_PREFIX={{ lab_r2_prefix }}
+ExecStart=/usr/local/sbin/lab-backup {{ lab_backup_role }}

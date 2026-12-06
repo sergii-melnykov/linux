@@ -1,0 +1,97 @@
+---
+- name: Cloudflare apt keyring directory
+  ansible.builtin.file:
+    path: /usr/share/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Cloudflare apt key
+  ansible.builtin.get_url:
+    url: https://pkg.cloudflare.com/cloudflare-main.gpg
+    dest: /usr/share/keyrings/cloudflare-main.gpg
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: cloudflared apt source
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/cloudflared.list
+    content: "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install cloudflared
+  ansible.builtin.apt:
+    name: cloudflared
+    state: present
+    update_cache: true
+
+- name: Tunnel token directory
+  ansible.builtin.file:
+    path: /etc/lab/tunnel
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Tunnel token state
+  ansible.builtin.stat:
+    path: /etc/lab/tunnel/token
+  register: tunnel_token
+
+- name: Tunnel token must already be on the guest
+  ansible.builtin.fail:
+    msg: "Put /etc/lab/tunnel/token on this guest (mode 0600) from token.example. One line, the Cloudflare tunnel token. Do not commit the filled file."
+  when: not tunnel_token.stat.exists
+
+- name: Tunnel token mode
+  ansible.builtin.file:
+    path: /etc/lab/tunnel/token
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Publish nadom loopback
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - --env-file
+      - /etc/lab/nadom.env
+      - -f
+      - /etc/lab/nadom/compose.yml
+      - up
+      - -d
+  register: nadom_up
+  changed_when: (nadom_up.stdout ~ nadom_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: Publish notebook loopback
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - --env-file
+      - /etc/lab/notebook.env
+      - -f
+      - /etc/lab/notebook/compose.yml
+      - up
+      - -d
+  register: notebook_up
+  changed_when: (notebook_up.stdout ~ notebook_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: cloudflared service
+  ansible.builtin.copy:
+    src: cloudflared.service
+    dest: /etc/systemd/system/cloudflared.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart cloudflared
+
+- name: Enable cloudflared
+  ansible.builtin.systemd:
+    name: cloudflared
+    daemon_reload: true
+    enabled: true
+    state: started

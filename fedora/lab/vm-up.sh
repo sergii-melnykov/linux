@@ -23,5 +23,8 @@ start_domain() {
   "${VIRSH[@]}" start "${name}"
 }
 
+SCRIPT_DIR="$(CDPATH= builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "${SCRIPT_DIR}/allow-forward.sh"
+
 start_domain infra-vm
 start_domain apps-vm

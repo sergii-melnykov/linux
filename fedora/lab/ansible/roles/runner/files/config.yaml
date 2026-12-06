@@ -1,5 +1,7 @@
 runner:
   ca_file: /etc/gitea-runner/ca.crt
 container:
+  options: --add-host=git.lab.local:192.168.130.10 --add-host=zot.lab.local:192.168.130.10 --add-host=npm.lab.local:192.168.130.10
   volumes:
     - /etc/gitea-runner/kubeconfig:/home/runner/.kube/config:ro
+    - /etc/lab/runner/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro

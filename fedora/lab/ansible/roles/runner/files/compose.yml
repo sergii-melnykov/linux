@@ -12,11 +12,17 @@ services:
       CONFIG_FILE: /etc/gitea-runner/config.yaml
     extra_hosts:
       - "git.lab.local:192.168.130.10"
+      - "zot.lab.local:192.168.130.10"
+      - "npm.lab.local:192.168.130.10"
     volumes:
       - runner:/data
       - runner-docker:/var/lib/docker
       - /etc/lab/runner/config.yaml:/etc/gitea-runner/config.yaml:ro
+      - /etc/lab/runner/daemon.json:/etc/docker/daemon.json:ro
       - /etc/lab/tls/rootCA.pem:/etc/gitea-runner/ca.crt:ro
+      - /etc/lab/tls/rootCA.pem:/etc/docker/certs.d/git.lab.local/ca.crt:ro
+      - /etc/lab/tls/rootCA.pem:/etc/docker/certs.d/zot.lab.local/ca.crt:ro
+      - /etc/lab/runner/ca-bundle.crt:/etc/lab/runner/ca-bundle.crt:ro
       - /etc/lab/runner/kubeconfig:/etc/gitea-runner/kubeconfig:ro
     networks:
       - lab-infra

@@ -40,6 +40,8 @@
           - npm.lab.local
           - cargo.lab.local
           - zot.lab.local
+          - nadom.lab.local
+          - notebook.lab.local
       become: false
       when: >-
         cert_sans.rc != 0
@@ -47,6 +49,8 @@
         or 'DNS:npm.lab.local' not in (cert_sans.stdout | default(''))
         or 'DNS:cargo.lab.local' not in (cert_sans.stdout | default(''))
         or 'DNS:zot.lab.local' not in (cert_sans.stdout | default(''))
+        or 'DNS:nadom.lab.local' not in (cert_sans.stdout | default(''))
+        or 'DNS:notebook.lab.local' not in (cert_sans.stdout | default(''))
 
     - name: Private key mode
       ansible.builtin.file:
@@ -70,5 +74,7 @@
       ansible.builtin.blockinfile:
         path: /etc/hosts
         marker: "# {mark} lab.local"
-        block: "192.168.130.10 git.lab.local npm.lab.local cargo.lab.local zot.lab.local"
+        block: |
+          192.168.130.10 git.lab.local npm.lab.local cargo.lab.local zot.lab.local
+          192.168.130.20 nadom.lab.local notebook.lab.local
       become: true

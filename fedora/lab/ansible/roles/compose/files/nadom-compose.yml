@@ -1,0 +1,66 @@
+services:
+  nginx:
+    image: git.lab.local/lab/nadom-nginx:${APP_TAG}
+    restart: unless-stopped
+    ports:
+      - "192.168.130.20:9002:80"
+      - "127.0.0.1:9002:80"
+    volumes:
+      - nadom-image:/var/www/html/image
+    depends_on:
+      - php
+
+  php:
+    image: git.lab.local/lab/nadom-php:${APP_TAG}
+    restart: unless-stopped
+    env_file:
+      - /etc/lab/nadom.env
+    environment:
+      DB_HOSTNAME: db
+      DB_PORT: "3306"
+    volumes:
+      - nadom-image:/var/www/html/image
+      - nadom-storage:/var/www/html/system/storage
+      - nadom-export:/var/www/html/export
+    depends_on:
+      db:
+        condition: service_healthy
+
+  cron:
+    image: git.lab.local/lab/nadom-php:${APP_TAG}
+    restart: unless-stopped
+    env_file:
+      - /etc/lab/nadom.env
+    environment:
+      DB_HOSTNAME: db
+      DB_PORT: "3306"
+    command: ["/usr/local/bin/supercronic", "/etc/crontab"]
+    volumes:
+      - nadom-image:/var/www/html/image
+      - nadom-storage:/var/www/html/system/storage
+      - nadom-export:/var/www/html/export
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: docker.io/library/mariadb:10.6
+    restart: unless-stopped
+    env_file:
+      - /etc/lab/nadom.env
+    volumes:
+      - nadom-db:/var/lib/mysql
+      - /etc/lab/nadom/my.cnf:/etc/mysql/conf.d/opencart.cnf:ro
+      - /etc/lab/nadom/db-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+volumes:
+  nadom-image:
+  nadom-storage:
+  nadom-export:
+  nadom-db:

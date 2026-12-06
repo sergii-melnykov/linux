@@ -71,6 +71,14 @@
     group: root
     mode: "0644"
 
+- name: Runner Docker daemon config
+  ansible.builtin.copy:
+    src: daemon.json
+    dest: /etc/lab/runner/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Read apps-vm kubeconfig
   ansible.builtin.slurp:
     src: /etc/rancher/k3s/k3s.yaml
@@ -87,6 +95,11 @@
     mode: "0644"
     content: "{{ apps_kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://192.168.130.20:6443') }}"
   no_log: true
+
+- name: Job CA bundle
+  ansible.builtin.shell:
+    cmd: cat /etc/ssl/certs/ca-certificates.crt /etc/lab/tls/rootCA.pem > /etc/lab/runner/ca-bundle.crt
+  changed_when: true
 
 - name: Start Act Runner
   ansible.builtin.command:

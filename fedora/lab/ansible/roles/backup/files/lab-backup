@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+role="${1:?usage: lab-backup infra|apps}"
+case "$role" in
+  infra|apps) ;;
+  *)
+    echo "usage: lab-backup infra|apps" >&2
+    exit 1
+    ;;
+esac
+
+: "${LAB_R2_BUCKET:?}"
+: "${LAB_R2_PREFIX:?}"
+
+conf=/etc/lab/backup/rclone.conf
+if [[ ! -f "$conf" ]]; then
+  echo "missing $conf" >&2
+  exit 1
+fi
+
+stage=/var/lib/lab/backup/staging
+rm -rf "$stage"
+mkdir -p "$stage"
+
+if [[ "$role" == "infra" ]]; then
+  docker-compose -f /etc/lab/gitea/compose.yml exec -T postgres \
+    pg_dump -U gitea gitea > "${stage}/gitea.sql"
+  for volume in gitea_gitea verdaccio_verdaccio kellnr_kellnr zot_zot; do
+    mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
+    tar -C "$mountpoint" -cf "${stage}/${volume}.tar" .
+  done
+else
+  sqlite3 /var/lib/rancher/k3s/server/db/state.db ".backup ${stage}/k3s-state.db"
+  mkdir -p /var/lib/rancher/k3s/storage
+  tar -C /var/lib/rancher/k3s/storage -cf "${stage}/k3s-storage.tar" .
+fi
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+rclone copy \
+  --config "$conf" \
+  --header-upload "Cache-Control: no-transform" \
+  "$stage" \
+  "r2:${LAB_R2_BUCKET}/${LAB_R2_PREFIX}/${role}/${stamp}/"

@@ -1,0 +1,119 @@
+---
+- name: Backup role for this guest
+  ansible.builtin.set_fact:
+    lab_backup_role: "{{ 'infra' if 'infra' in group_names else 'apps' }}"
+
+- name: Backup packages
+  ansible.builtin.apt:
+    name: "{{ ['rclone', 'awscli'] if lab_backup_role == 'infra' else ['rclone', 'sqlite3'] }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Backup config directory
+  ansible.builtin.file:
+    path: /etc/lab/backup
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Rclone config state
+  ansible.builtin.stat:
+    path: /etc/lab/backup/rclone.conf
+  register: rclone_conf
+
+- name: Rclone config must already be on the guest
+  ansible.builtin.fail:
+    msg: "Put /etc/lab/backup/rclone.conf on this guest (mode 0600) from rclone.conf.example. Do not commit the filled file."
+  when: not rclone_conf.stat.exists
+
+- name: Rclone config mode
+  ansible.builtin.file:
+    path: /etc/lab/backup/rclone.conf
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Backup staging parent
+  ansible.builtin.file:
+    path: /var/lib/lab/backup
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Backup script
+  ansible.builtin.copy:
+    src: lab-backup
+    dest: /usr/local/sbin/lab-backup
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Backup service
+  ansible.builtin.template:
+    src: lab-backup.service.j2
+    dest: /etc/systemd/system/lab-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Backup timer
+  ansible.builtin.copy:
+    src: lab-backup.timer
+    dest: /etc/systemd/system/lab-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable lab backup timer
+  ansible.builtin.systemd:
+    name: lab-backup.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Lifecycle rule
+  when: lab_backup_role == 'infra'
+  ansible.builtin.template:
+    src: lifecycle.json.j2
+    dest: /etc/lab/backup/lifecycle.json
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply R2 lifecycle rule
+  when: lab_backup_role == 'infra'
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import configparser
+        import os
+        import subprocess
+        conf = configparser.ConfigParser()
+        conf.read("/etc/lab/backup/rclone.conf")
+        section = conf["r2"]
+        env = os.environ.copy()
+        env["AWS_ACCESS_KEY_ID"] = section["access_key_id"].strip()
+        env["AWS_SECRET_ACCESS_KEY"] = section["secret_access_key"].strip()
+        env["AWS_DEFAULT_REGION"] = "auto"
+        subprocess.check_call(
+            [
+                "aws",
+                "s3api",
+                "put-bucket-lifecycle-configuration",
+                "--bucket",
+                {{ lab_r2_bucket | to_json }},
+                "--endpoint-url",
+                section["endpoint"].strip(),
+                "--region",
+                "auto",
+                "--lifecycle-configuration",
+                "file:///etc/lab/backup/lifecycle.json",
+            ],
+            env=env,
+        )
+  no_log: true

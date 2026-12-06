@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Host k3s sets iptables FORWARD policy DROP. libvirt's nft rules then never
-# see packets from virbr-lab, so guests have no egress. Accept that bridge
-# before the kube rules.
+# Host k3s sets the iptables FORWARD policy to DROP. That chain is the last
+# forward hook, and an accept in an earlier nftables hook is not final: the
+# DROP policy still sees the packet. Accept virbr-lab inside this same chain.
+# k3s may insert its own rules later; -I keeps these at the front, and
+# -C makes a second run a no-op.
 set -euo pipefail
 
 if [[ "${EUID}" -ne 0 ]]; then

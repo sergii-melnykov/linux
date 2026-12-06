@@ -80,23 +80,42 @@ fi
 
 "${VIRSH[@]}" net-autostart "${NETWORK}"
 mkdir -p "${IMAGES_DIR}"
-bash "${SCRIPT_DIR}/allow-forward.sh"
+
+# systemd (init_t) cannot execute this script from a home directory
+# (user_home_t, and /home/sergii is mode 700). Install a copy it can run.
+install -d /usr/local/sbin
+install -m 0755 "${SCRIPT_DIR}/allow-forward.sh" /usr/local/sbin/lab-allow-forward.sh
+if command -v restorecon >/dev/null 2>&1; then
+  restorecon -F /usr/local/sbin/lab-allow-forward.sh || true
+fi
+bash /usr/local/sbin/lab-allow-forward.sh
 
 UNIT=/etc/systemd/system/lab-forward.service
 cat >"${UNIT}" <<EOF
 [Unit]
 Description=Accept forwarded traffic for the libvirt lab bridge
 After=network-online.target firewalld.service k3s.service
+Before=virtqemud.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=${SCRIPT_DIR}/allow-forward.sh
+ExecStart=/usr/local/sbin/lab-allow-forward.sh
 RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
 EOF
+
+# k3s restart rewrites FORWARD. A oneshot that is already active does not
+# run again, so re-apply from the k3s unit itself.
+mkdir -p /etc/systemd/system/k3s.service.d
+cat >/etc/systemd/system/k3s.service.d/lab-forward.conf <<EOF
+[Service]
+ExecStartPost=/usr/local/sbin/lab-allow-forward.sh
+EOF
+
 systemctl daemon-reload
 systemctl enable lab-forward.service
+systemctl restart lab-forward.service
 echo "network ${NETWORK} active; images ${IMAGES_DIR}"

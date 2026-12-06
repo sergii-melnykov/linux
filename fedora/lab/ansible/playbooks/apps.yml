@@ -5,3 +5,6 @@
   roles:
     - tls
     - k3s
+    - compose
+    - backup
+    - tunnel

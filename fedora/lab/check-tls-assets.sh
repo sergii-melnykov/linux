@@ -31,9 +31,12 @@ for needle in (
     "npm.lab.local",
     "cargo.lab.local",
     "zot.lab.local",
+    "nadom.lab.local",
+    "notebook.lab.local",
     "path: /etc/hosts",
     '# {mark} lab.local',
     "192.168.130.10 git.lab.local npm.lab.local cargo.lab.local zot.lab.local",
+    "192.168.130.20 nadom.lab.local notebook.lab.local",
 ):
     need("ansible/playbooks/host.yml", needle)
 

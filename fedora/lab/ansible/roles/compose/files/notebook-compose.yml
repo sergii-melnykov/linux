@@ -1,0 +1,55 @@
+services:
+  next:
+    image: git.lab.local/lab/notebook-next:${APP_TAG}
+    restart: always
+
+  api:
+    image: git.lab.local/lab/notebook-api:${APP_TAG}
+    restart: always
+    depends_on:
+      - postgres
+    env_file:
+      - /etc/lab/notebook.env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+
+  adminer:
+    image: docker.io/library/adminer:4
+    restart: always
+
+  postgres:
+    image: docker.io/library/postgres:16
+    restart: always
+    env_file:
+      - /etc/lab/notebook.env
+    volumes:
+      - notebook-postgres:/var/lib/postgresql/data
+
+  nginx:
+    image: docker.io/library/nginx:1.27
+    restart: always
+    volumes:
+      - /etc/lab/notebook/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "192.168.130.20:9001:9000"
+      - "127.0.0.1:9001:9000"
+    depends_on:
+      - api
+      - adminer
+
+  backup:
+    image: zot.lab.local/solectrus/postgres-s3-backup:16
+    restart: always
+    depends_on:
+      - postgres
+    env_file:
+      - /etc/lab/notebook-backup.env
+      - /etc/lab/notebook.env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DATABASE: postgres
+      POSTGRES_USER: postgres
+
+volumes:
+  notebook-postgres:
