@@ -1,0 +1,16 @@
+---
+- name: Shut down lab guests on the Fedora host
+  hosts: hypervisor
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Shut down infra-vm
+      community.libvirt.virt:
+        name: infra-vm
+        state: shutdown
+
+    - name: Shut down apps-vm
+      community.libvirt.virt:
+        name: apps-vm
+        state: shutdown

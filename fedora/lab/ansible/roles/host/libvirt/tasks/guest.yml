@@ -1,0 +1,95 @@
+---
+- name: Create the guest
+  block:
+    - name: Guest disk
+      ansible.builtin.stat:
+        path: "{{ images_dir }}/{{ item.name }}.qcow2"
+      register: guest_disk
+
+    - name: Refuse to overwrite an existing disk
+      ansible.builtin.fail:
+        msg: "disk {{ images_dir }}/{{ item.name }}.qcow2 exists but domain {{ item.name }} is not defined"
+      when: guest_disk.stat.exists
+
+    - name: Create the guest disk
+      ansible.builtin.command:
+        argv:
+          - qemu-img
+          - create
+          - -f
+          - qcow2
+          - -b
+          - "{{ images_dir }}/{{ debian_image_name }}"
+          - -B
+          - qcow2
+          - "{{ images_dir }}/{{ item.name }}.qcow2"
+          - "{{ item.disk_gib }}G"
+
+    - name: Read the guest disk size
+      ansible.builtin.command:
+        argv:
+          - qemu-img
+          - info
+          - --output=json
+          - --force-share
+          - "{{ images_dir }}/{{ item.name }}.qcow2"
+      register: disk_info
+      changed_when: false
+
+    - name: Resize the guest disk
+      ansible.builtin.command:
+        argv:
+          - qemu-img
+          - resize
+          - -f
+          - qcow2
+          - "{{ images_dir }}/{{ item.name }}.qcow2"
+          - "{{ item.disk_gib }}G"
+      when: (disk_info.stdout | from_json)["virtual-size"] | int != (item.disk_gib | int) * 1073741824
+
+    - name: Cloud-init CIDATA volume
+      community.libvirt.virt_volume:
+        pool: lab-images
+        command: create_cidata_cdrom
+        name: "{{ item.name }}-cidata.iso"
+        cloudinit_config:
+          USERDATA: "{{ lookup('file', lab_files ~ '/user-data.yaml.tpl') | replace('@HOSTNAME@', item.name) | replace('@USER@', lab_user) | replace('@SSH_PUBKEY@', lab_pubkey) | from_yaml }}"
+          METADATA:
+            instance-id: "{{ item.name }}"
+            local-hostname: "{{ item.name }}"
+          NETWORK_CONFIG:
+            version: 2
+            ethernets:
+              all-en:
+                match:
+                  name: en*
+                dhcp4: true
+              all-eth:
+                match:
+                  name: eth*
+                dhcp4: true
+      register: cidata_volume
+
+    - name: Define the guest
+      community.libvirt.virt:
+        command: define
+        xml: "{{ lookup('ansible.builtin.template', 'domain.xml.j2') }}"
+
+  rescue:
+    - name: Remove the disk when define did not finish
+      ansible.builtin.file:
+        path: "{{ images_dir }}/{{ item.name }}.qcow2"
+        state: absent
+      when: guest_disk is defined and not guest_disk.stat.exists
+
+    - name: Remove the CIDATA volume when define did not finish
+      community.libvirt.virt_volume:
+        pool: lab-images
+        command: delete
+        name: "{{ item.name }}-cidata.iso"
+      failed_when: false
+      when: cidata_volume is defined and not (cidata_volume.failed | default(false))
+
+    - name: Report the guest failure
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_result.msg | default('guest define failed') }}"

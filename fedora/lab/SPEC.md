@@ -58,8 +58,8 @@
 34. As an operator, I want object retention on the R2 bucket, so that backups do not grow without a bound.
 35. As an operator, I want `lab/verify.sh` on the host to check DNS names, HTTPS endpoints, `kubectl get nodes`, Compose status, and that a backup object is listable in R2, so that one command says whether the lab is acceptable.
 36. As an operator, I want verify to judge external behavior only, so that refactors inside containers do not break the acceptance test.
-37. As an operator, I want to shut down both VMs with a host script (`virsh shutdown`), so that the laptop is quiet when I leave.
-38. As an operator, I want to start both VMs with a host script, so that bringing the lab back is one step.
+37. As an operator, I want to shut down both VMs with a host Ansible play, so that the laptop is quiet when I leave.
+38. As an operator, I want to start both VMs with a host Ansible play, so that bringing the lab back is one step.
 39. As an operator, I want static libvirt DHCP leases, so that `/etc/hosts` does not rot after reboot.
 40. As an operator, I want Debian 12 on both guests, so that both machines patch the same way.
 41. As an operator, I want the apps-vm cluster to be greenfield, so that I do not debug a half-migrated host k3s etcd.
@@ -71,7 +71,7 @@
 47. As a future implementer, I want each phase to consult Context7 before writing config, so that Compose files and `registries.yaml` follow current docs.
 48. As a future implementer, I want Kellnr docs from the upstream project when Context7 has no library, so that flags are not invented.
 49. As a future implementer, I want guest configuration applied by Ansible from files in git, so that adding a service does not add a shell script.
-50. As a future implementer, I want VM create, start, and stop to stay the existing libvirt scripts, so that the libvirt 12 network rule and the Debian image pin stay in one place.
+50. As a future implementer, I want VM create, start, and stop to be Ansible plays on the Fedora host, so that the libvirt network rule and the Debian image pin stay in one role. Guest plays stay `infra` and `apps`.
 51. As a future implementer, I want R2 retention as a bucket lifecycle rule, so that backup expiry is not a custom deletion script.
 52. As a developer, I want Docker on the Fedora host to keep working for Minikube, so that the lab VMs do not replace the dev runtime.
 53. As a developer, I want package clients on the host (`git`, `pnpm`, `cargo`, `docker`, `helm`) to talk to the lab over the NAT network, so that I do not SSH-tunnel every command.
@@ -79,12 +79,12 @@
 
 ## Implementation Decisions
 
-- **Layout in git.** All lab artifacts live under `linux/fedora/lab/`: this spec, libvirt/cloud-init assets, `ansible/` (plays plus the Compose files, Caddyfile, `registries.yaml`, and unit files they install), and `verify.sh`. Host setup scripts stay where they are until Phase 10.
-- **Tools.** Use the stock tool that already owns the job. Do not add a custom installer, supervisor, or retention loop. Guest configuration is Ansible (`lab/ansible/`): an inventory of the two guests and plays `infra` and `apps`. A new service is a file in that play, not a new `.sh`. Host libvirt stays `ensure-net.sh`, `ensure-vms.sh`, `vm-up.sh`, and `vm-down.sh`. Those scripts own the libvirt 12 rule (do not redefine the network while a domain uses it) and the Debian image pin. `verify.sh` stays the acceptance check. Backup transport is `rclone`. R2 retention is a bucket lifecycle rule. Terraform, OpenTofu, and Pulumi are out for this lab: one host does not need a state file, and a domain `running` flag would start guests that `vm-down.sh` stopped. Do not reimplement the host scripts as Ansible tasks that shell out to `virsh`.
+- **Layout in git.** All lab artifacts live under `linux/fedora/lab/`: this spec, `verify.sh`, and one Ansible tree `ansible/`. Plays and roles are grouped by target: `playbooks/host` and `roles/host` for the Fedora machine, `playbooks/infra` and `roles/infra` for infra-vm, `playbooks/apps` and `roles/apps` for apps-vm. `roles/common` holds `tls` and `backup`, which both guests use. `roles_path` searches those four directories, so a play still names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are until Phase 10.
+- **Tools.** Use the stock tool that already owns the job. Do not add a custom installer, supervisor, or retention loop. Guest configuration is Ansible (`lab/ansible/`): inventory groups `infra` and `apps`, plays `playbooks/infra/main.yml` and `playbooks/apps/main.yml`. A new service is a file in that play, not a new `.sh`. The Fedora host is a separate inventory group, `hypervisor` (`localhost`). `playbooks/host/libvirt.yml` defines the NAT network, the Debian image, and both guests, and it does not start them. `playbooks/host/up.yml` and `playbooks/host/down.yml` start and shut down the guests. `playbooks/host/mkcert.yml` is mkcert and `/etc/hosts` on that same host. The collection is `community.libvirt` 2.4.0 (`ansible/requirements.yml`). DHCP host changes use `community.libvirt.virt_net` with `command: modify`, which updates a live network. A change to the bridge, gateway, or DHCP range is applied only when no domain uses the network. Inputs stay in `roles/host/libvirt/files/`: `network.xml`, `guests.tsv`, `user-data.yaml.tpl`, and `debian-12-image.txt`. If the qcow2 on disk exists and its SHA-512 differs from the pin, the play fails and does not replace the file. `verify.sh` stays the acceptance check. Backup transport is `rclone`. R2 retention is a bucket lifecycle rule. Terraform, OpenTofu, and Pulumi are out for this lab: one host does not need a state file, and a domain `running` flag would start guests that `down.yml` stopped. Do not shell out to `virsh`. `qemu-img create -b` / `-B qcow2` stays a command task: `virt_volume` clones a pool volume and does not create this backing file.
 - **Topology.** Two guests. infra-vm holds source control, CI runner, and registries. apps-vm holds k3s and the two Compose apps. Minikube stays on the host and is not a substitute for apps-vm k3s, and apps-vm k3s is not a substitute for Minikube.
 - **Guest OS and size.** Debian 12. infra-vm: 4 vCPU, 8 GiB RAM, 100 GiB disk. apps-vm: 6 vCPU, 12 GiB RAM, 80 GiB disk. Host has about 62 GiB RAM; this budget leaves room for the desktop and Minikube.
-- **Virtualization.** KVM/libvirt already present (`virsh`, `qemu-system-x86_64`, libvirt daemon). `virt-manager` and the `libvirt` meta package are not installed today; Phase 1 may add them. Nested KVM is enabled on the Intel host; k3s inside the guest does not require nested virtualization. `infra-vm` autostarts with the host (`virsh autostart`). `apps-vm` starts only from `vm-up.sh`. `vm-down.sh` still stops both guests for the session; the next host boot brings only infra-vm back.
-- **Network.** libvirt NAT. Static DHCP leases for both guests. Host `/etc/hosts` maps `*.lab.local` names to those addresses. No bridge into the home LAN. No SSH local-forward as the primary access path. Host k3s sets the iptables FORWARD policy to DROP. Lab egress is an ACCEPT for `virbr-lab` in that same chain (`allow-forward.sh`). An earlier nftables accept does not override that DROP. The script installed for systemd is `/usr/local/sbin/lab-allow-forward.sh`, and a `k3s.service` drop-in runs it after every k3s start. Pod and Service CIDRs are not the lab subnet `192.168.130.0/24`.
+- **Virtualization.** KVM/libvirt already present (`virsh`, `qemu-system-x86_64`, libvirt daemon). `virt-manager` and the `libvirt` meta package are not installed today; the host play installs `python3-libvirt`, `python3-lxml`, `python3-pycdlib`, and `qemu-img`. Nested KVM is enabled on the Intel host; k3s inside the guest does not require nested virtualization. `infra-vm` autostarts with the host. `apps-vm` starts only from `playbooks/host/up.yml`. `playbooks/host/down.yml` stops both guests for the session; the next host boot brings only infra-vm back. Re-running `playbooks/host/libvirt.yml` does not start a guest that `playbooks/host/down.yml` stopped.
+- **Network.** libvirt NAT. Static DHCP leases for both guests. Host `/etc/hosts` maps `*.lab.local` names to those addresses. No bridge into the home LAN. No SSH local-forward as the primary access path. Host k3s sets the iptables FORWARD policy to DROP. Lab egress is an ACCEPT for `virbr-lab` in that same chain (`allow-forward.sh`). An earlier nftables accept does not override that DROP. The host play installs that script as `/usr/local/sbin/lab-allow-forward.sh`, and a `k3s.service` drop-in runs it after every k3s start. Pod and Service CIDRs are not the lab subnet `192.168.130.0/24`.
 - **Names.** `git.lab.local` (Gitea UI and Gitea Packages OCI), `npm.lab.local` (Verdaccio), `cargo.lab.local` (Kellnr), `zot.lab.local` (Zot). `nadom.lab.local` и `notebook.lab.local` указывают на apps-vm `192.168.130.20`. Это Ingress Traefik к портам Compose `192.168.130.20:9002` и `:9001`. Caddy на apps-vm для них нет.
 - **TLS.** mkcert on the host (existing `26_mkcert.sh` CA). Certificates cover the lab names. Caddy on infra-vm terminates TLS with those files. Compose backends listen on the guest internal network only. apps-vm Traefik uses the same CA material when Ingress TLS is required. Let’s Encrypt and Cloudflare Tunnel are not the lab TLS path.
 - **Registries.** No Nexus. Verdaccio: private npm plus proxy. Kellnr: private Cargo plus crates.io proxy. Gitea Packages: private Docker and OCI Helm. Zot: pull-through cache for Docker Hub and GHCR only.
@@ -104,8 +104,8 @@ Phase 0 is this document. Phases 1–10 are later sessions. Before any non-trivi
 | Phase | Work | Context7 before editing |
 | --- | --- | --- |
 | 0 | This spec and a README pointer. No VMs. | none |
-| 1 | Finish libvirt on the host if needed. NAT network, static leases, qcow2 directory, start/shutdown helpers. | libvirt (DHCP host entries) |
-| 2 | Create both Debian 12 guests via cloud-init: user, SSH key, hostname, Docker baseline. Sizes from the table above. | cloud-init, libvirt / virt-install |
+| 1 | Host play `ansible/playbooks/host/libvirt.yml`: NAT network, static leases, qcow2 directory, FORWARD. Power is `playbooks/host/up.yml` and `playbooks/host/down.yml`. | community.libvirt virt_net, libvirt DHCP host |
+| 2 | Same host play creates both Debian 12 guests via cloud-init: user, SSH key, hostname, Docker baseline. Sizes from the table above. | cloud-init, community.libvirt virt and virt_volume |
 | 3 | mkcert certs for the lab names on the host. The `infra` and `apps` plays copy them onto the guests. Host `/etc/hosts`. | mkcert, Ansible copy |
 | 4 | Compose files for infra-vm, applied by the `infra` play, in order: PostgreSQL + Gitea (Packages enabled), Caddy with mkcert files, Verdaccio, Kellnr, Zot, Act Runner. | Gitea, Caddy, Caddy Docker, Verdaccio, Kellnr (upstream if missing), Zot, Gitea Runner, Ansible docker compose — one query per service |
 | 5 | `apps` play: k3s, `registries.yaml` (`docker.io` → Zot, private host → Gitea), Traefik Ingress names, Compose for the two Compose apps. | k3s registries, Docker Compose, Ansible |
@@ -136,7 +136,7 @@ A good test checks behavior visible from the Fedora host: names resolve, HTTPS r
 - Publishing images or charts to Zot.
 - A second CI runner on apps-vm.
 - Terraform, OpenTofu, or Pulumi for this lab.
-- A new shell script per lab service, or an Ansible rewrite of `ensure-net.sh`, `ensure-vms.sh`, `vm-up.sh`, or `vm-down.sh`.
+- A new shell script per lab service. An Ansible task whose only action is a raw `virsh` command.
 - Issue-tracker publication. There is no `ready-for-agent` label vocabulary in this repo yet. Run `/setup-matt-pocock-skills` before moving this spec to a tracker.
 
 ## Further Notes
@@ -161,7 +161,7 @@ A good test checks behavior visible from the Fedora host: names resolve, HTTPS r
 - Two VMs cost two OS patch cycles and a network path between guests. That cost was accepted so infra can stay up while apps-vm is off, and so k3s does not share a failure domain with Gitea.
 - Split registries (Verdaccio, Kellnr, Gitea Packages, Zot) were chosen over Nexus to avoid Community Edition limits and to keep private OCI next to Git.
 - Backup to R2 replaced “copy the qcow2 to the next server” as the durability story.
-- Guest config is Ansible plus the upstream file for each service (Compose, Caddyfile, `registries.yaml`, systemd timer). A second engine for two local VMs was rejected: Terraform `running` fights `vm-down.sh`, and Ansible tasks that only call `virsh` hide the host scripts without removing them.
+- Guest config is Ansible plus the upstream file for each service (Compose, Caddyfile, `registries.yaml`, systemd timer). The host hypervisor is Ansible too, in a separate play aimed at `localhost`, using `community.libvirt` rather than `virsh`. Terraform stays rejected: a `running` flag in that state fights `down.yml`. The define play does not set `state: running`.
 
 ### When implementing, use Context7
 
@@ -184,7 +184,7 @@ Future implementation sessions must call Context7 before writing non-trivial con
 | k3s | K3s | `/k3s-io/docs` | registries.yaml, private registry, Traefik |
 | rclone to R2 | Rclone, Cloudflare R2 | `/rclone/rclone` plus a Cloudflare R2 resolve | S3 provider Cloudflare, lifecycle |
 | Docker Compose | Docker Compose | resolve at implementation time | volumes, healthcheck |
-| libvirt | libvirt | resolve at implementation time | DHCP host, cloud-init |
+| libvirt on the Fedora host | community.libvirt 2.4.0 | docs.ansible.com (Context7 has no collection index) | virt_net modify, virt define, virt_volume create_cidata_cdrom |
 | mkcert | mkcert | resolve at implementation time | CAROOT, multi-SAN certificate |
 | Ansible plays | Ansible | resolve at implementation time | copy, docker compose v2, systemd timer |
 | cloudflared on apps-vm | cloudflared | resolve at implementation time | token service install, HTTP origin to localhost |

@@ -1,0 +1,324 @@
+---
+- name: Lab asset directory
+  ansible.builtin.set_fact:
+    lab_files: "{{ role_path }}/files"
+    images_dir: /var/lib/libvirt/images/lab
+
+- name: Login account
+  ansible.builtin.set_fact:
+    lab_user: "{{ lookup('env', 'USER') }}"
+    lab_pubkey_path: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519.pub"
+
+- name: Require the login user
+  ansible.builtin.fail:
+    msg: "Run as the login user with --ask-become-pass. The guest account comes from that user."
+  when: lab_user in ['', 'root']
+
+- name: SSH public key
+  ansible.builtin.stat:
+    path: "{{ lab_pubkey_path }}"
+  register: lab_pubkey_file
+
+- name: Require the SSH public key
+  ansible.builtin.fail:
+    msg: "Missing {{ lab_pubkey_path }}"
+  when: not lab_pubkey_file.stat.exists
+
+- name: Read the SSH public key
+  ansible.builtin.set_fact:
+    lab_pubkey: "{{ lookup('file', lab_pubkey_path) | trim }}"
+
+- name: Read the image pin and guest table
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/read-assets.py"
+      - "{{ lab_files }}"
+  register: lab_assets_raw
+  changed_when: false
+
+- name: Store the image pin and guest table
+  ansible.builtin.set_fact:
+    debian_image_name: "{{ lab_assets.image_name }}"
+    debian_sha512: "{{ lab_assets.sha512 }}"
+    debian_image_url: "{{ lab_assets.url }}"
+    lab_guests: "{{ lab_assets.guests }}"
+  vars:
+    lab_assets: "{{ lab_assets_raw.stdout | from_json }}"
+
+- name: Libvirt Python libraries and qemu-img
+  ansible.builtin.dnf:
+    name:
+      - python3-libvirt
+      - python3-lxml
+      - python3-pycdlib
+      - qemu-img
+    state: present
+
+- name: virtqemud socket unit
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/virtqemud.socket
+  register: virtqemud_socket
+
+- name: virtqemud service unit
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/virtqemud.service
+  register: virtqemud_service
+
+- name: libvirtd socket unit
+  ansible.builtin.stat:
+    path: /usr/lib/systemd/system/libvirtd.socket
+  register: libvirtd_socket
+
+- name: Start virtqemud.socket
+  ansible.builtin.systemd:
+    name: virtqemud.socket
+    enabled: true
+    state: started
+  when: virtqemud_socket.stat.exists
+
+- name: Enable virtqemud.service
+  ansible.builtin.systemd:
+    name: virtqemud.service
+    enabled: true
+  when: virtqemud_service.stat.exists
+
+- name: Start libvirtd.socket
+  ansible.builtin.systemd:
+    name: libvirtd.socket
+    enabled: true
+    state: started
+  when:
+    - not virtqemud_socket.stat.exists
+    - libvirtd_socket.stat.exists
+
+- name: Require a libvirt qemu socket
+  ansible.builtin.fail:
+    msg: libvirt qemu is not running
+  when:
+    - not virtqemud_socket.stat.exists
+    - not libvirtd_socket.stat.exists
+
+- name: Image directory
+  ansible.builtin.file:
+    path: "{{ images_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0711"
+
+- name: Base image on disk
+  ansible.builtin.stat:
+    path: "{{ images_dir }}/{{ debian_image_name }}"
+    checksum_algorithm: sha512
+  register: base_image
+
+- name: Refuse a base image that does not match the pin
+  ansible.builtin.fail:
+    msg: "base image sha512 does not match {{ lab_files }}/debian-12-image.txt"
+  when:
+    - base_image.stat.exists
+    - base_image.stat.checksum != debian_sha512
+
+- name: Download the Debian 12 cloud image
+  ansible.builtin.get_url:
+    url: "{{ debian_image_url }}"
+    dest: "{{ images_dir }}/{{ debian_image_name }}"
+    checksum: "sha512:{{ debian_sha512 }}"
+    mode: "0644"
+    timeout: 300
+  when: not base_image.stat.exists
+
+- name: Define the lab image pool
+  community.libvirt.virt_pool:
+    name: lab-images
+    state: present
+    xml: |
+      <pool type="dir">
+        <name>lab-images</name>
+        <target>
+          <path>{{ images_dir }}</path>
+        </target>
+      </pool>
+
+- name: Build the lab image pool
+  community.libvirt.virt_pool:
+    name: lab-images
+    command: build
+
+- name: Start the lab image pool
+  community.libvirt.virt_pool:
+    name: lab-images
+    state: active
+
+- name: Autostart the lab image pool
+  community.libvirt.virt_pool:
+    name: lab-images
+    autostart: true
+
+- name: Define the lab network when it is missing
+  community.libvirt.virt_net:
+    name: lab
+    state: present
+    xml: "{{ lookup('file', lab_files ~ '/network.xml') }}"
+
+- name: Live lab network XML
+  community.libvirt.virt_net:
+    name: lab
+    command: get_xml
+  register: live_net
+
+- name: Write the live network XML
+  ansible.builtin.copy:
+    dest: /run/lab-network-live.xml
+    content: "{{ live_net.get_xml }}"
+    mode: "0600"
+
+- name: Classify the live network against network.xml
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/compare-network.py"
+      - "{{ lab_files }}/network.xml"
+      - /run/lab-network-live.xml
+  register: network_class
+  changed_when: false
+
+- name: Domains already defined
+  community.libvirt.virt:
+    command: list_vms
+  register: defined_domains
+
+- name: XML of defined domains
+  community.libvirt.virt:
+    name: "{{ item }}"
+    command: get_xml
+  loop: "{{ defined_domains.list_vms | default([]) }}"
+  register: domain_xml
+  when: network_class.stdout == "structural"
+
+- name: Refuse to replace the lab network while a domain uses it
+  ansible.builtin.fail:
+    msg: >-
+      Bridge, gateway, or DHCP range in network.xml differ from the live lab
+      network, and a domain still uses it. Shut the guests down and undefine
+      the network before applying that change.
+  when:
+    - network_class.stdout == "structural"
+    - domain_xml.results | default([]) | selectattr('get_xml', 'defined') | selectattr('get_xml', 'search', 'network=.lab.') | list | length > 0
+
+- name: Remove the lab network
+  community.libvirt.virt_net:
+    name: lab
+    state: absent
+  when: network_class.stdout == "structural"
+
+- name: Define the lab network again
+  community.libvirt.virt_net:
+    name: lab
+    state: present
+    xml: "{{ lookup('file', lab_files ~ '/network.xml') }}"
+  when: network_class.stdout == "structural"
+
+- name: Update DHCP host entries
+  community.libvirt.virt_net:
+    name: lab
+    command: modify
+    xml: "<host mac='{{ item.mac }}' name='{{ item.name }}' ip='{{ item.ip }}'/>"
+  loop: "{{ lab_guests }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Start the lab network
+  community.libvirt.virt_net:
+    name: lab
+    state: active
+
+- name: Autostart the lab network
+  community.libvirt.virt_net:
+    name: lab
+    autostart: true
+
+- name: Install the FORWARD helper
+  ansible.builtin.copy:
+    src: allow-forward.sh
+    dest: /usr/local/sbin/lab-allow-forward.sh
+    mode: "0755"
+
+- name: restorecon binary
+  ansible.builtin.stat:
+    path: /usr/sbin/restorecon
+  register: restorecon_bin
+
+- name: restorecon on the FORWARD helper
+  ansible.builtin.command:
+    argv: [restorecon, -F, /usr/local/sbin/lab-allow-forward.sh]
+  changed_when: false
+  failed_when: false
+  when: restorecon_bin.stat.exists
+
+- name: lab-forward service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/lab-forward.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Accept forwarded traffic for the libvirt lab bridge
+      After=network-online.target firewalld.service k3s.service
+      Before=virtqemud.service
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/lab-allow-forward.sh
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+
+- name: k3s drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/k3s.service.d
+    state: directory
+    mode: "0755"
+
+- name: k3s drop-in for lab FORWARD
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/k3s.service.d/lab-forward.conf
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStartPost=/usr/local/sbin/lab-allow-forward.sh
+
+- name: Enable lab-forward
+  ansible.builtin.systemd:
+    name: lab-forward.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Allow forwarded traffic for virbr-lab
+  ansible.builtin.command: /usr/local/sbin/lab-allow-forward.sh
+  changed_when: false
+
+- name: Define a missing guest
+  ansible.builtin.include_tasks: guest.yml
+  loop: "{{ lab_guests }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.name not in (defined_domains.list_vms | default([]))
+
+- name: Autostart infra-vm only
+  community.libvirt.virt:
+    name: "{{ item.name }}"
+    autostart: "{{ item.name == 'infra-vm' }}"
+  loop: "{{ lab_guests }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: restorecon on lab images
+  ansible.builtin.command:
+    argv: [restorecon, -R, "{{ images_dir }}"]
+  changed_when: false
+  failed_when: false
+  when: restorecon_bin.stat.exists

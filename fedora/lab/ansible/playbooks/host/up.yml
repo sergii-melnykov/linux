@@ -1,0 +1,20 @@
+---
+- name: Start lab guests on the Fedora host
+  hosts: hypervisor
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Allow forwarded traffic for virbr-lab
+      ansible.builtin.command: /usr/local/sbin/lab-allow-forward.sh
+      changed_when: false
+
+    - name: Start infra-vm
+      community.libvirt.virt:
+        name: infra-vm
+        state: running
+
+    - name: Start apps-vm
+      community.libvirt.virt:
+        name: apps-vm
+        state: running

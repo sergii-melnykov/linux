@@ -68,26 +68,24 @@ Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md
 
 Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Phase 7 installs `rclone` and `lab-backup.timer` (03:00, `Persistent=true`) on both guests. The timer runs `rclone copy` of a PostgreSQL dump, the Gitea, Verdaccio, Kellnr, and Zot volumes, a k3s SQLite `.backup`, and `/var/lib/rancher/k3s/storage` to `r2:lab-backup/lab/<guest>/<timestamp>/`. Object expiry is an R2 lifecycle rule on prefix `lab/` (30 days, abort incomplete multipart uploads after 7 days), applied from infra-vm with `aws s3api put-bucket-lifecycle-configuration`. Phase 8 is `bash lab/verify.sh` on the host. It checks `getent hosts` for the six lab names, HTTPS to Gitea, Verdaccio, Kellnr `/api/v1/health`, and Zot `/v2/` using `~/.local/share/lab/tls/rootCA.pem`, `kubectl get nodes` against `https://192.168.130.20:6443`, that every service in `/etc/lab/nadom/compose.yml` and `/etc/lab/notebook/compose.yml` is running, and that `rclone lsf` on infra-vm lists an object under `r2:lab-backup/lab/infra` and `r2:lab-backup/lab/apps`. It does not start a backup. Phase 9 installs `cloudflared` on apps-vm for `housemaster.od.ua` and `notebook.me1a.fyi`. The dashboard move is still manual. Phase 10 is not done. Spec: [lab/SPEC.md](lab/SPEC.md).
 
-Phase 1 is the libvirt NAT network `lab` (`192.168.130.0/24`, bridge `virbr-lab`). Static DHCP: `infra-vm` `192.168.130.10`, `apps-vm` `192.168.130.20`. The `default` network is unchanged.
-
-Phase 2 creates both guests from the Debian 12 generic cloud image. The guest login is `$SUDO_USER` with `~/.ssh/id_ed25519.pub`. infra-vm autostarts with the host. apps-vm starts only from `vm-up.sh`.
+Phase 1 is the libvirt NAT network `lab` (`192.168.130.0/24`, bridge `virbr-lab`). Static DHCP: `infra-vm` `192.168.130.10`, `apps-vm` `192.168.130.20`. The `default` network is unchanged. Phase 1 and phase 2 are the host play `playbooks/host/libvirt.yml`. It reads `roles/host/libvirt/files/` (`network.xml`, `guests.tsv`, `user-data.yaml.tpl`, `debian-12-image.txt`). It does not configure the guests and it does not start them. The guest login is the user who runs the play, with `~/.ssh/id_ed25519.pub`. infra-vm autostarts with the host. apps-vm starts only from `playbooks/host/up.yml`.
 
 Phase 3 issues one mkcert certificate for `git.lab.local`, `npm.lab.local`, `cargo.lab.local`, and `zot.lab.local`, maps those names to `192.168.130.10` in `/etc/hosts`, and copies `cert.pem`, `key.pem`, and `rootCA.pem` to `/etc/lab/tls` on each guest. Files stay in `~/.local/share/lab/tls`. Run the plays as the login user so mkcert uses that user's CA, not root's.
 
-Before `infra.yml` or `apps.yml`, put `/etc/lab/backup/rclone.conf` on each guest, mode `0600`. Start from `lab/ansible/roles/backup/files/rclone.conf.example` and replace `ACCESS_KEY`, `SECRET_ACCESS_KEY`, and `ACCOUNT_ID`. The play fails if that file is missing. Keep the filled file on the guest. Do not put it in git or in the Fedora home directory.
+Before `playbooks/infra/main.yml` or `playbooks/apps/main.yml`, put `/etc/lab/backup/rclone.conf` on each guest, mode `0600`. Start from `lab/ansible/roles/common/backup/files/rclone.conf.example` and replace `ACCESS_KEY`, `SECRET_ACCESS_KEY`, and `ACCOUNT_ID`. The play fails if that file is missing. Keep the filled file on the guest. Do not put it in git or in the Fedora home directory.
 
-Before `apps.yml` can finish, put `/etc/lab/tunnel/token` on apps-vm, mode `0600`. Start from `lab/ansible/roles/tunnel/files/token.example` and replace the placeholder with the token of a new remotely managed Cloudflare tunnel. The play fails if that file is missing. Keep the filled file on the guest. Do not put it in git. The play installs `cloudflared` and publishes `127.0.0.1:9002` and `127.0.0.1:9001`. In the Cloudflare dashboard, point `housemaster.od.ua` at `http://127.0.0.1:9002` and `notebook.me1a.fyi` at `http://127.0.0.1:9001`, then remove only those two hostnames from the host tunnel. Leave the host `cloudflared` unit running.
+Before `playbooks/apps/main.yml` can finish, put `/etc/lab/tunnel/token` on apps-vm, mode `0600`. Start from `lab/ansible/roles/apps/tunnel/files/token.example` and replace the placeholder with the token of a new remotely managed Cloudflare tunnel. The play fails if that file is missing. Keep the filled file on the guest. Do not put it in git. The play installs `cloudflared` and publishes `127.0.0.1:9002` and `127.0.0.1:9001`. In the Cloudflare dashboard, point `housemaster.od.ua` at `http://127.0.0.1:9002` and `notebook.me1a.fyi` at `http://127.0.0.1:9001`, then remove only those two hostnames from the host tunnel. Leave the host `cloudflared` unit running.
 
 ```bash
-sudo bash lab/ensure-net.sh   # define, start, autostart; image dir; FORWARD accept for virbr-lab
-sudo bash lab/ensure-vms.sh   # Debian 12 guests, cloud-init, docker.io
-sudo bash lab/vm-up.sh        # virsh start both guests
-sudo bash lab/vm-down.sh      # virsh shutdown both guests
 cd lab/ansible
-ansible-playbook playbooks/host.yml --ask-become-pass   # mkcert + /etc/hosts
-ansible-playbook playbooks/infra.yml                    # TLS, registries, runner, R2 backup
-ansible-playbook playbooks/apps.yml                     # TLS, k3s, Compose, R2 backup, cloudflared
-bash lab/verify.sh                                          # DNS, HTTPS, node Ready, Compose up, R2 objects
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook playbooks/host/libvirt.yml --ask-become-pass   # host: network, image, guests; does not start them
+ansible-playbook playbooks/host/up.yml --ask-become-pass        # host: start both guests
+ansible-playbook playbooks/host/down.yml --ask-become-pass      # host: shut down both guests
+ansible-playbook playbooks/host/mkcert.yml --ask-become-pass      # host: mkcert + /etc/hosts
+ansible-playbook playbooks/infra/main.yml                       # guest infra-vm
+ansible-playbook playbooks/apps/main.yml                        # guest apps-vm
+bash ../verify.sh                                          # DNS, HTTPS, node Ready, Compose up, R2 objects
 ```
 
 #### Kubernetes Deployment (home-server prod)
