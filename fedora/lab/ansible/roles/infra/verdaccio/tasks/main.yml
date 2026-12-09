@@ -8,8 +8,8 @@
     mode: "0755"
 
 - name: Verdaccio config
-  ansible.builtin.copy:
-    src: config.yaml
+  ansible.builtin.template:
+    src: config.yaml.j2
     dest: /etc/lab/verdaccio/config.yaml
     owner: root
     group: root
@@ -34,62 +34,23 @@
   register: compose_up
   changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
 
-- name: Publisher env file state
-  ansible.builtin.stat:
-    path: /etc/lab/verdaccio-publish.env
-  register: publish_env
+- name: Verdaccio publisher script
+  ansible.builtin.copy:
+    src: ensure-publishers.py
+    dest: /etc/lab/verdaccio/ensure-publishers.py
+    owner: root
+    group: root
+    mode: "0755"
 
-- name: Create Verdaccio publisher
-  when: not publish_env.stat.exists
+- name: Ensure Verdaccio publishers
   ansible.builtin.command:
     argv:
       - python3
-      - -c
-      - |
-        import crypt, pathlib, secrets, subprocess, sys
-        password = secrets.token_hex(24)
-        hashed = crypt.crypt(password, crypt.mksalt(crypt.METHOD_BLOWFISH))
-        if not str(hashed).startswith("$2"):
-            sys.exit("bcrypt unavailable")
-        script = r"""
-        f=/verdaccio/storage/htpasswd
-        mkdir -p "$(dirname "$f")"
-        if [ -f "$f" ]; then
-          owner=$(stat -c '%u:%g' "$f")
-        else
-          owner=10001:65533
-        fi
-        touch "$f"
-        IFS= read -r line
-        grep -v '^lab:' "$f" > "$f.new"
-        printf '%s\n' "$line" >> "$f.new"
-        cat "$f.new" > "$f"
-        rm -f "$f.new"
-        chown "$owner" "$f"
-        """
-        subprocess.run(
-            [
-                "docker-compose",
-                "-f",
-                "/etc/lab/verdaccio/compose.yml",
-                "exec",
-                "-T",
-                "-u",
-                "root",
-                "verdaccio",
-                "sh",
-                "-c",
-                script,
-            ],
-            input=f"lab:{hashed}\n",
-            text=True,
-            check=True,
-        )
-        path = pathlib.Path("/etc/lab/verdaccio-publish.env")
-        path.write_text(f"VERDACCIO_USER=lab\nVERDACCIO_PASSWORD={password}\n")
-        path.chmod(0o600)
+      - /etc/lab/verdaccio/ensure-publishers.py
+  environment:
+    LAB_VERDACCIO_USERS: "{{ verdaccio_publishers | join(',') }}"
   register: publish_env_write
-  changed_when: true
+  changed_when: "'changed' in (publish_env_write.stdout | default(''))"
   no_log: true
   retries: 12
   delay: 5
@@ -116,16 +77,14 @@
       - python3
       - -c
       - |
-        import base64, json, os, pathlib, shutil, ssl, subprocess, tempfile, urllib.request
+        import json, os, pathlib, shutil, subprocess, tempfile
         vals = dict(
             line.split("=", 1)
             for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
             if "=" in line
         )
-        registry = "https://npm.lab.local"
-        ca = os.environ["NODE_EXTRA_CA_CERTS"]
+        token = vals["VERDACCIO_TOKEN_admin"]
         env = os.environ.copy()
-        env["NODE_EXTRA_CA_CERTS"] = ca
         view = subprocess.run(
             "npm view lab-smoke@1.0.0 version --registry https://npm.lab.local",
             shell=True,
@@ -136,24 +95,6 @@
         if view.returncode == 0 and view.stdout.strip() == "1.0.0":
             print("present")
             raise SystemExit(0)
-        body = json.dumps(
-            {"name": vals["VERDACCIO_USER"], "password": vals["VERDACCIO_PASSWORD"], "email": "lab@lab.local"}
-        ).encode()
-        basic = base64.b64encode(
-            f"{vals['VERDACCIO_USER']}:{vals['VERDACCIO_PASSWORD']}".encode()
-        ).decode()
-        request = urllib.request.Request(
-            f"{registry}/-/user/org.couchdb.user:{vals['VERDACCIO_USER']}",
-            data=body,
-            headers={
-                "content-type": "application/json",
-                "accept": "application/json",
-                "authorization": "Basic " + basic,
-            },
-            method="PUT",
-        )
-        with urllib.request.urlopen(request, context=ssl.create_default_context(cafile=ca)) as response:
-            token = json.load(response)["token"]
         tmpdir = tempfile.mkdtemp(prefix="lab-smoke-")
         try:
             pathlib.Path(tmpdir, "package.json").write_text(

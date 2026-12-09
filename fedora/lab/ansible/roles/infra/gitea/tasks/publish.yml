@@ -1,98 +1,6 @@
-- name: Publisher env file state
-  ansible.builtin.stat:
-    path: /etc/lab/gitea-publish.env
-  register: publish_env
-
-- name: Generate publisher env file
-  when: not publish_env.stat.exists
-  ansible.builtin.command:
-    argv:
-      - python3
-      - -c
-      - |
-        import pathlib, secrets, subprocess, sys
-
-        def gitea(*args):
-            return subprocess.run(
-                [
-                    "docker-compose",
-                    "-f",
-                    "/etc/lab/gitea/compose.yml",
-                    "exec",
-                    "-T",
-                    "--user",
-                    "git",
-                    "gitea",
-                    "gitea",
-                    *args,
-                ],
-                text=True,
-                capture_output=True,
-            )
-
-        listed = gitea("admin", "user", "list")
-        if listed.returncode != 0:
-            sys.stderr.write(listed.stderr)
-            sys.exit(listed.returncode)
-        exists = False
-        for line in listed.stdout.splitlines():
-            columns = line.split()
-            if len(columns) >= 2 and columns[1] == "lab":
-                exists = True
-                break
-        if not exists:
-            password = secrets.token_hex(24)
-            created = gitea(
-                "admin",
-                "user",
-                "create",
-                "--username",
-                "lab",
-                "--password",
-                password,
-                "--email",
-                "lab@lab.local",
-            )
-            if created.returncode != 0 and "already exists" not in (
-                created.stderr + created.stdout
-            ):
-                sys.stderr.write(created.stderr)
-                sys.exit(created.returncode)
-        token = gitea(
-            "admin",
-            "user",
-            "generate-access-token",
-            "--username",
-            "lab",
-            "--token-name",
-            "lab-smoke",
-            "--scopes",
-            "write:package",
-            "--raw",
-        )
-        if token.returncode != 0 or not token.stdout.strip():
-            sys.stderr.write(token.stderr)
-            sys.exit(token.returncode or 1)
-        path = pathlib.Path("/etc/lab/gitea-publish.env")
-        path.write_text("GITEA_USER=lab\nGITEA_TOKEN=" + token.stdout.strip() + "\n")
-        path.chmod(0o600)
-  register: publish_env_write
-  changed_when: true
-  no_log: true
-  retries: 24
-  delay: 5
-  until: publish_env_write.rc == 0
-
-- name: Publisher env file mode
-  ansible.builtin.file:
-    path: /etc/lab/gitea-publish.env
-    owner: root
-    group: root
-    mode: "0600"
-
-- name: Read publisher env
+- name: Read admin env
   ansible.builtin.slurp:
-    src: /etc/lab/gitea-publish.env
+    src: /etc/lab/gitea-admin.env
   register: publish_env_file
   no_log: true
 
@@ -130,8 +38,8 @@
             for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
             if "=" in line
         )
-        user = vals["GITEA_USER"]
-        token = vals["GITEA_TOKEN"]
+        user = vals["GITEA_ADMIN_USER"]
+        token = vals["GITEA_ADMIN_TOKEN"]
         image = "git.lab.local/lab/lab-smoke:1.0.0"
         tmpdir = tempfile.mkdtemp(prefix="lab-smoke-")
         try:
@@ -194,8 +102,8 @@
             for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
             if "=" in line
         )
-        user = vals["GITEA_USER"]
-        token = vals["GITEA_TOKEN"]
+        user = vals["GITEA_ADMIN_USER"]
+        token = vals["GITEA_ADMIN_TOKEN"]
         ca = os.environ["LAB_TLS_CA"]
         tmpdir = tempfile.mkdtemp(prefix="lab-smoke-chart-")
         try:

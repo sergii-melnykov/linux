@@ -20,6 +20,7 @@ def text(path):
 
 compose = text("ansible/roles/infra/kellnr/files/compose.yml")
 tasks = text("ansible/roles/infra/kellnr/tasks/main.yml")
+access = text("ansible/roles/infra/kellnr/files/ensure-access.py")
 caddyfile = text("ansible/roles/infra/caddy/files/Caddyfile")
 play = text("ansible/playbooks/infra/main.yml")
 cargo = text("cargo/config.toml")
@@ -109,9 +110,25 @@ for needle in (
     "CARGO_REGISTRIES_KELLNR_TOKEN",
     "CARGO_HTTP_CAINFO",
     "no_log: true",
+    "ensure-access.py",
+    "LAB_CI_USER",
 ):
     if tasks and needle not in tasks:
         errors.append(f"tasks/main.yml missing {needle!r}")
+
+for needle in (
+    "/api/v1/auth/login",
+    "/api/v1/users",
+    "/api/v1/groups",
+    "/api/v1/users/me/tokens",
+    "kellnr-group.done",
+    "KELLNR_CI_TOKEN",
+):
+    if access and needle not in access:
+        errors.append(f"ensure-access.py missing {needle!r}")
+
+if access and ("crate_users" in access or "crate_groups" in access):
+    errors.append("ensure-access.py assigns crate owners")
 
 for needle in (
     "cargo.lab.local {",

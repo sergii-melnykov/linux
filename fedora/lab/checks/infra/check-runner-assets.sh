@@ -74,6 +74,8 @@ for needle in (
     'mode: "0600"',
     "not runner_env.stat.exists",
     "generate-runner-token",
+    '"--scope"',
+    "LAB_GITEA_ORG",
     '"--user"',
     '"git"',
     "no_log: true",
@@ -174,6 +176,12 @@ if play:
         errors.append(
             "infra.yml role order is not tls, gitea, caddy, verdaccio, kellnr, zot, runner"
         )
+    hostaccess_at = play.find("\n    - hostaccess\n")
+    backup_at = play.find("\n    - backup\n")
+    if hostaccess_at < 0 or hostaccess_at < positions[-1]:
+        errors.append("infra.yml does not apply hostaccess after the runner")
+    if backup_at >= 0 and hostaccess_at > backup_at:
+        errors.append("infra.yml applies hostaccess after backup")
 
 if errors:
     print("\n".join(errors), file=sys.stderr)

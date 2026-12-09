@@ -42,17 +42,113 @@
     path: /etc/lab/tunnel/token
   register: tunnel_token
 
-- name: Tunnel token must already be on the guest
-  ansible.builtin.fail:
-    msg: "Put /etc/lab/tunnel/token on this guest (mode 0600) from token.example. One line, the Cloudflare tunnel token. Do not commit the filled file."
-  when: not tunnel_token.stat.exists
+- name: Host tunnel token cache
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/tunnel.token"
+  register: host_tunnel_token
 
-- name: Tunnel token mode
-  ansible.builtin.file:
-    path: /etc/lab/tunnel/token
+- name: Install the tunnel token from the host cache
+  ansible.builtin.copy:
+    src: "{{ host_tunnel_token.stat.path }}"
+    dest: /etc/lab/tunnel/token
     owner: root
     group: root
     mode: "0600"
+  when:
+    - not tunnel_token.stat.exists
+    - host_tunnel_token.stat.exists
+
+- name: Tunnel token state after seed
+  ansible.builtin.stat:
+    path: /etc/lab/tunnel/token
+  register: tunnel_token
+
+- name: Saved app image archive
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/app-images.tar"
+  register: app_image_tar
+
+- name: Load and push saved app images
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/push-app-images.py"
+  when: app_image_tar.stat.exists
+  register: app_images
+  changed_when: "'pushed' in (app_images.stdout | default(''))"
+
+- name: Read Gitea admin env
+  ansible.builtin.slurp:
+    src: /etc/lab/gitea-admin.env
+  delegate_to: infra-vm
+  register: gitea_admin_env
+  no_log: true
+
+- name: Log Docker in to Gitea Packages
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, subprocess
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_GITEA_ADMIN_ENV"].splitlines()
+            if "=" in line
+        )
+        subprocess.run(
+            ["docker", "login", "git.lab.local", "--username", vals["GITEA_ADMIN_USER"], "--password-stdin"],
+            input=vals["GITEA_ADMIN_TOKEN"],
+            text=True,
+            check=True,
+        )
+  environment:
+    LAB_GITEA_ADMIN_ENV: "{{ gitea_admin_env.content | b64decode }}"
+  no_log: true
+  changed_when: false
+
+- name: Read Zot admin env
+  ansible.builtin.slurp:
+    src: /etc/lab/zot-admin.env
+  delegate_to: infra-vm
+  register: zot_admin_env
+  no_log: true
+
+- name: Log Docker in to Zot
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, subprocess
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_ZOT_ADMIN_ENV"].splitlines()
+            if "=" in line
+        )
+        subprocess.run(
+            [
+                "docker",
+                "login",
+                "zot.lab.local",
+                "--username",
+                vals["ZOT_USER_admin"],
+                "--password-stdin",
+            ],
+            input=vals["ZOT_PASSWORD_admin"],
+            text=True,
+            check=True,
+        )
+  environment:
+    LAB_ZOT_ADMIN_ENV: "{{ zot_admin_env.content | b64decode }}"
+  no_log: true
+  changed_when: false
 
 - name: Publish nadom loopback
   ansible.builtin.command:
@@ -80,6 +176,14 @@
   register: notebook_up
   changed_when: (notebook_up.stdout ~ notebook_up.stderr) is search('(Started|Created|Recreated|Creating)')
 
+- name: Tunnel token mode
+  ansible.builtin.file:
+    path: /etc/lab/tunnel/token
+    owner: root
+    group: root
+    mode: "0600"
+  when: tunnel_token.stat.exists
+
 - name: cloudflared service
   ansible.builtin.copy:
     src: cloudflared.service
@@ -88,6 +192,7 @@
     group: root
     mode: "0644"
   notify: Restart cloudflared
+  when: tunnel_token.stat.exists
 
 - name: Enable cloudflared
   ansible.builtin.systemd:
@@ -95,3 +200,9 @@
     daemon_reload: true
     enabled: true
     state: started
+  when: tunnel_token.stat.exists
+
+- name: Cloudflared has no token
+  ansible.builtin.debug:
+    msg: "No /etc/lab/tunnel/token and no host cache at ~/.local/share/lab/rebuild-secrets/tunnel.token. cloudflared was not started."
+  when: not tunnel_token.stat.exists

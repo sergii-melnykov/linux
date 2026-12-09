@@ -4,6 +4,7 @@ services:
     restart: always
     volumes:
       - /etc/lab/zot/config.json:/etc/zot/config.json:ro
+      - /etc/lab/zot/htpasswd:/etc/zot/htpasswd:ro
       - zot:/var/lib/zot
     networks:
       - lab-infra

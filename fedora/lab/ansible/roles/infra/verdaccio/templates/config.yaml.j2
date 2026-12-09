@@ -13,13 +13,13 @@ uplinks:
 packages:
   "@*/*":
     access: $all
-    publish: $authenticated
-    unpublish: $authenticated
+    publish: {{ verdaccio_publishers | join(' ') }}
+    unpublish: {{ verdaccio_publishers | join(' ') }}
     proxy: npmjs
   "**":
     access: $all
-    publish: $authenticated
-    unpublish: $authenticated
+    publish: {{ verdaccio_publishers | join(' ') }}
+    unpublish: {{ verdaccio_publishers | join(' ') }}
     proxy: npmjs
 
 middlewares:

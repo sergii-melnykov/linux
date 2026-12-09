@@ -18,3 +18,47 @@
       community.libvirt.virt:
         name: apps-vm
         state: running
+
+- name: Wait until lab guests finish cloud-init
+  hosts: lab
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Forget previous lab SSH host keys
+      delegate_to: localhost
+      run_once: true
+      ansible.builtin.command:
+        argv:
+          - ssh-keygen
+          - -R
+          - "{{ item }}"
+      loop:
+        - 192.168.130.10
+        - 192.168.130.20
+        - infra-vm
+        - apps-vm
+        - git.lab.local
+        - npm.lab.local
+        - cargo.lab.local
+        - zot.lab.local
+        - nadom.lab.local
+        - notebook.lab.local
+      changed_when: false
+      failed_when: false
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 900
+
+    - name: Wait for cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+
+- name: Point host package clients at infra-vm
+  hosts: hypervisor
+  connection: local
+  become: false
+  gather_facts: false
+  roles:
+    - clients

@@ -23,6 +23,25 @@
     group: root
     mode: "0644"
 
+- name: Zot admin script
+  ansible.builtin.copy:
+    src: ensure-admin.py
+    dest: /etc/lab/zot/ensure-admin.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure Zot admin
+  ansible.builtin.command:
+    argv:
+      - python3
+      - /etc/lab/zot/ensure-admin.py
+  environment:
+    LAB_ZOT_USERS: "{{ zot_users | join(',') }}"
+  register: zot_admin
+  changed_when: "'changed' in (zot_admin.stdout | default(''))"
+  no_log: true
+
 - name: Start Zot
   ansible.builtin.command:
     argv:

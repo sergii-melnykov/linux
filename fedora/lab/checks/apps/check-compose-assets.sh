@@ -182,7 +182,7 @@ for label, body, images in (
         "github.sha",
         "deploy@192.168.130.20",
         "StrictHostKeyChecking=accept-new",
-        "docker login git.lab.local --username lab",
+        "docker login git.lab.local --username ci",
         "docker-compose --env-file",
         "secrets.REGISTRY_TOKEN",
         "secrets.DEPLOY_SSH_KEY",

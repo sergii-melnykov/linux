@@ -35,6 +35,9 @@ for needle in (
     if compose and needle not in compose:
         errors.append(f"compose.yml missing {needle!r}")
 
+if compose and "/etc/lab/zot/htpasswd:/etc/zot/htpasswd:ro" not in compose:
+    errors.append("compose.yml does not mount the htpasswd file")
+
 if compose and re.search(r"(?m)^\s*ports\s*:", compose):
     errors.append("compose.yml publishes ports")
 
@@ -78,9 +81,16 @@ if config and not re.search(r'anonymousPolicy"\s*:\s*\[[^\]]*read', config):
     errors.append("config.json missing anonymousPolicy read")
 
 if config and "defaultPolicy" in config:
-    errors.append(
-        "config.json contains defaultPolicy; v2.1.23 then requires htpasswd, ldap, openid, or mTLS"
-    )
+    errors.append("config.json contains defaultPolicy")
+
+if config and '"path": "/etc/zot/htpasswd"' not in config:
+    errors.append("config.json missing htpasswd path /etc/zot/htpasswd")
+
+if config and '"adminPolicy"' not in config:
+    errors.append("config.json missing adminPolicy")
+
+if config and '"lab"' not in config:
+    errors.append("config.json missing the lab group")
 
 if config and not re.search(
     r'"http"\s*:\s*\{[^}]*"accessControl"', config
@@ -92,8 +102,6 @@ for needle in (
     "credentialsFile",
     "onDemandInBackground",
     "stream",
-    "adminPolicy",
-    "http.auth",
     "create",
     "update",
     "delete",
@@ -101,10 +109,8 @@ for needle in (
     if config and needle in config:
         errors.append(f"config.json contains {needle!r}")
 
-if config and (
-    re.search(r'"auth"\s*:', config) and "http.auth" not in config
-):
-    errors.append("config.json contains http.auth")
+if config and '"auth"' not in config:
+    errors.append("config.json missing htpasswd auth")
 
 if config and re.search(r'"tls"\s*:', config):
     errors.append("config.json contains a tls key")
@@ -114,6 +120,8 @@ for needle in (
     "dest: /etc/lab/zot/config.json",
     "docker-compose",
     "/etc/lab/zot/compose.yml",
+    "ensure-admin.py",
+    "LAB_ZOT_USERS",
 ):
     if tasks and needle not in tasks:
         errors.append(f"tasks/main.yml missing {needle!r}")
@@ -123,6 +131,12 @@ if tasks and "apt:" in tasks:
 
 if tasks and "name: docker-compose" in tasks:
     errors.append("tasks/main.yml contains name: docker-compose")
+
+if tasks:
+    admin_at = tasks.find("Ensure Zot admin")
+    start_at = tasks.find("name: Start Zot")
+    if admin_at < 0 or start_at < 0 or admin_at > start_at:
+        errors.append("tasks/main.yml starts Zot before the admin htpasswd exists")
 
 for needle in (
     "zot.lab.local {",

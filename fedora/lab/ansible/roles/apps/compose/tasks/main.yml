@@ -50,8 +50,28 @@
     path: /etc/lab/nadom.env
   register: nadom_env
 
+- name: Host nadom env cache
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/nadom.env"
+  register: host_nadom_env
+
+- name: Restore nadom env from the host cache
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/nadom.env"
+    dest: /etc/lab/nadom.env
+    owner: root
+    group: deploy
+    mode: "0660"
+  when:
+    - not nadom_env.stat.exists
+    - host_nadom_env.stat.exists
+
 - name: Generate nadom env file
-  when: not nadom_env.stat.exists
+  when:
+    - not nadom_env.stat.exists
+    - not host_nadom_env.stat.exists
   ansible.builtin.command:
     argv:
       - python3
@@ -84,8 +104,28 @@
     path: /etc/lab/notebook.env
   register: notebook_env
 
+- name: Host notebook env cache
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/notebook.env"
+  register: host_notebook_env
+
+- name: Restore notebook env from the host cache
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/notebook.env"
+    dest: /etc/lab/notebook.env
+    owner: root
+    group: deploy
+    mode: "0660"
+  when:
+    - not notebook_env.stat.exists
+    - host_notebook_env.stat.exists
+
 - name: Generate notebook env file
-  when: not notebook_env.stat.exists
+  when:
+    - not notebook_env.stat.exists
+    - not host_notebook_env.stat.exists
   ansible.builtin.command:
     argv:
       - python3
@@ -222,7 +262,7 @@
       - kubectl
       - apply
       - -f
-      - -
+      - "-"
     stdin: "{{ compose_namespace.stdout }}"
   register: namespace_apply
   changed_when: namespace_apply.stdout is search('created|configured')
@@ -259,3 +299,6 @@
       - /etc/lab/compose-ingress.yaml
   register: ingress_apply
   changed_when: ingress_apply.stdout is search('created|configured')
+
+- name: Apply Docker restart before the guest pulls images
+  ansible.builtin.meta: flush_handlers

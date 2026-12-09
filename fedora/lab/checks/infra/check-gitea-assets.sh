@@ -21,6 +21,7 @@ def text(path):
 compose = text("ansible/roles/infra/gitea/files/compose.yml")
 tasks = text("ansible/roles/infra/gitea/tasks/main.yml")
 publish = text("ansible/roles/infra/gitea/tasks/publish.yml")
+identity = text("ansible/roles/infra/gitea/files/identity.py")
 caddy_tasks = text("ansible/roles/infra/caddy/tasks/main.yml")
 play = text("ansible/playbooks/infra/main.yml")
 
@@ -31,6 +32,7 @@ for needle in (
     "GITEA__database__HOST: postgres:5432",
     "GITEA__packages__ENABLED: \"true\"",
     "GITEA__security__INSTALL_LOCK: \"true\"",
+    "GITEA__service__DISABLE_REGISTRATION: \"true\"",
     "GITEA__server__ROOT_URL: https://git.lab.local/",
     "env_file:",
     "/etc/lab/gitea.env",
@@ -80,8 +82,35 @@ if play:
         errors.append("infra.yml applies gitea before tls")
 
 for needle in (
+    "identity.py",
+    "LAB_GITEA_ORG",
+    "LAB_ADMIN_USER",
+    "LAB_CI_USER",
+    "no_log: true",
+):
+    if tasks and needle not in tasks:
+        errors.append(f"tasks/main.yml missing {needle!r}")
+
+for needle in (
+    "--admin",
     "generate-access-token",
+    "write:repository,write:package,write:organization",
     "write:package",
+    "not deleting it",
+    "/api/v1/orgs/",
+    "repo.packages",
+    '"name": "ci"',
+):
+    if identity and needle not in identity:
+        errors.append(f"identity.py missing {needle!r}")
+
+if identity and "crate_users" in identity:
+    errors.append("identity.py assigns crate owners")
+
+for needle in (
+    "GITEA_ADMIN_USER",
+    "GITEA_ADMIN_TOKEN",
+    "/etc/lab/gitea-admin.env",
     "lab-smoke",
     "1.0.0",
     "git.lab.local/lab/lab-smoke:1.0.0",
@@ -114,6 +143,15 @@ if caddy_tasks and "tasks_from: publish.yml" not in caddy_tasks:
 
 if (root / "ansible/roles/infra/gitea/files/gitea-publish.env").is_file():
     errors.append("gitea-publish.env is in git")
+
+if (root / "ansible/roles/infra/gitea/files/gitea-admin.env").is_file():
+    errors.append("gitea-admin.env is in git")
+
+if publish and "generate-access-token" in publish:
+    errors.append("publish.yml still issues the access token")
+
+if publish and '"--username"' in publish and '"lab"' in publish:
+    errors.append("publish.yml creates the lab user")
 
 if errors:
     print("\n".join(errors), file=sys.stderr)

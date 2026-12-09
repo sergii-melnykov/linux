@@ -7,10 +7,24 @@
     "address": "0.0.0.0",
     "port": "5000",
     "accessControl": {
+      "groups": {
+        "lab": {
+          "users": ["admin"]
+        }
+      },
       "repositories": {
         "**": {
           "anonymousPolicy": ["read"]
         }
+      },
+      "adminPolicy": {
+        "users": ["admin"],
+        "actions": ["read"]
+      }
+    },
+    "auth": {
+      "htpasswd": {
+        "path": "/etc/zot/htpasswd"
       }
     }
   },

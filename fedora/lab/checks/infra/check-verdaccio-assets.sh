@@ -18,7 +18,8 @@ def text(path):
         return ""
     return file.read_text()
 
-config = text("ansible/roles/infra/verdaccio/files/config.yaml")
+config = text("ansible/roles/infra/verdaccio/templates/config.yaml.j2")
+publishers = text("ansible/roles/infra/verdaccio/files/ensure-publishers.py")
 compose = text("ansible/roles/infra/verdaccio/files/compose.yml")
 tasks = text("ansible/roles/infra/verdaccio/tasks/main.yml")
 caddyfile = text("ansible/roles/infra/caddy/files/Caddyfile")
@@ -30,14 +31,17 @@ for needle in (
     "max_users: -1",
     "url: https://registry.npmjs.org/",
     "access: $all",
-    "publish: $authenticated",
-    "unpublish: $authenticated",
+    "publish: {{ verdaccio_publishers | join(' ') }}",
+    "unpublish: {{ verdaccio_publishers | join(' ') }}",
     "proxy: npmjs",
     "enabled: true",
     "type: stdout",
 ):
     if config and needle not in config:
         errors.append(f"config.yaml missing {needle!r}")
+
+if config and "$authenticated" in config:
+    errors.append("config.yaml.j2 still publishes for every logged-in user")
 
 if config and "url_prefix:" in config:
     errors.append("config.yaml sets url_prefix")
@@ -83,12 +87,11 @@ if tasks and "name: docker-compose" in tasks:
     errors.append("tasks/main.yml contains name: docker-compose")
 
 for needle in (
+    "ensure-publishers.py",
+    "LAB_VERDACCIO_USERS",
     "/etc/lab/verdaccio-publish.env",
-    "not publish_env.stat.exists",
-    "secrets.token_hex",
     'mode: "0600"',
     "no_log: true",
-    "/verdaccio/storage/htpasswd",
     "delegate_to: localhost",
     "become: false",
     "lab-smoke",
@@ -96,12 +99,23 @@ for needle in (
     "https://npm.lab.local",
     "NODE_EXTRA_CA_CERTS",
     "npm publish",
+    "VERDACCIO_TOKEN_admin",
 ):
     if tasks and needle not in tasks:
         errors.append(f"tasks/main.yml missing {needle!r}")
 
+for needle in (
+    "merge_htpasswd",
+    "/verdaccio/storage/htpasswd",
+    "secrets.token_hex",
+    "VERDACCIO_TOKEN_",
+    "https://npm.lab.local/-/user/org.couchdb.user:",
+):
+    if publishers and needle not in publishers:
+        errors.append(f"ensure-publishers.py missing {needle!r}")
+
 if tasks:
-    user_at = tasks.find("/verdaccio/storage/htpasswd")
+    user_at = tasks.find("Ensure Verdaccio publishers")
     publish_at = tasks.find("npm publish")
     if user_at < 0 or publish_at < 0 or user_at > publish_at:
         errors.append("tasks/main.yml publishes before the htpasswd user exists")
@@ -130,6 +144,25 @@ if play:
         tls_at < gitea_at < caddy_at < verdaccio_at
     ):
         errors.append("infra.yml role order is not tls, gitea, caddy, verdaccio")
+
+if not errors:
+    import importlib.util
+
+    module_path = root / "ansible/roles/infra/verdaccio/files/ensure-publishers.py"
+    spec = importlib.util.spec_from_file_location("ensure_publishers", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    merged, added = module.merge_htpasswd(
+        "guest:$2b$guest\n",
+        {"admin": "hashed-admin"},
+    )
+    if added != ["admin"]:
+        errors.append(f"merge_htpasswd added {added}")
+    if "guest:$2b$guest" not in merged or "admin:hashed-admin" not in merged:
+        errors.append(f"merge_htpasswd dropped a line: {merged!r}")
+    again, added_again = module.merge_htpasswd(merged, {"admin": "other"})
+    if added_again or again != merged:
+        errors.append("merge_htpasswd replaced an existing user")
 
 if errors:
     print("\n".join(errors), file=sys.stderr)

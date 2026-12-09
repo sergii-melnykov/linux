@@ -56,6 +56,30 @@
   register: compose_up
   changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
 
+- name: Kellnr access script
+  ansible.builtin.copy:
+    src: ensure-access.py
+    dest: /etc/lab/kellnr/ensure-access.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure Kellnr ci user and lab group
+  ansible.builtin.command:
+    argv:
+      - python3
+      - /etc/lab/kellnr/ensure-access.py
+  environment:
+    LAB_ADMIN_USER: "{{ lab_admin_user }}"
+    LAB_CI_USER: "{{ lab_ci_user }}"
+    LAB_GITEA_ORG: "{{ lab_gitea_org }}"
+  register: kellnr_access
+  changed_when: "'changed' in (kellnr_access.stdout | default(''))"
+  no_log: true
+  retries: 12
+  delay: 5
+  until: kellnr_access.rc == 0
+
 - name: Read Kellnr env
   ansible.builtin.slurp:
     src: /etc/lab/kellnr.env
@@ -70,7 +94,7 @@
       - python3
       - -c
       - |
-        import os, pathlib, shutil, ssl, subprocess, tempfile, time, urllib.error, urllib.request
+        import os, pathlib, shutil, ssl, subprocess, sys, tempfile, time, urllib.error, urllib.request
         name = "lab-smoke"
         version = "1.0.0"
         vals = dict(
@@ -147,23 +171,44 @@
             )
             (crate / "src" / "lib.rs").write_text("\n")
             env = os.environ.copy()
+            env["PATH"] = "/usr/bin:/bin:" + env.get("PATH", "")
             env["CARGO_HOME"] = str(cargo_home)
             env["CARGO_REGISTRIES_KELLNR_TOKEN"] = token
             env["CARGO_HTTP_CAINFO"] = ca
+            cargo_bin = "/usr/bin/cargo" if os.path.isfile("/usr/bin/cargo") else "cargo"
             # cargo publish --registry kellnr
-            subprocess.check_call(
-                "cargo publish --registry kellnr",
-                shell=True,
+            publish = subprocess.run(
+                [cargo_bin, "publish", "--registry", "kellnr"],
                 cwd=crate,
                 env=env,
+                text=True,
+                capture_output=True,
             )
+            if publish.returncode != 0:
+                confirmed = False
+                try:
+                    with urllib.request.urlopen(url, context=context, timeout=10) as response:
+                        published_body = response.read().decode()
+                    confirmed = (
+                        f'"vers":"{version}"' in published_body
+                        or f'"vers": "{version}"' in published_body
+                    )
+                except urllib.error.URLError:
+                    confirmed = False
+                if not confirmed:
+                    redacted = (publish.stdout + "\n" + publish.stderr).replace(token, "[redacted]")
+                    pathlib.Path("/tmp/kellnr-publish.err").write_text(redacted)
+                    sys.stderr.write(redacted)
+                    raise SystemExit(publish.returncode)
+                print("present")
+                raise SystemExit(0)
         finally:
             shutil.rmtree(tmpdir)
         print("published")
   environment:
     CARGO_HTTP_CAINFO: "{{ lab_tls_dir }}/rootCA.pem"
     LAB_KELLNR_ENV: "{{ kellnr_env_file.content | b64decode }}"
-    LAB_CARGO_CONFIG: "{{ playbook_dir }}/../../cargo/config.toml"
+    LAB_CARGO_CONFIG: "{{ playbook_dir }}/../../../cargo/config.toml"
   register: lab_smoke_publish
   changed_when: "'published' in (lab_smoke_publish.stdout | default(''))"
   no_log: true

@@ -1,0 +1,13 @@
+lab_gitea_org: lab
+lab_admin_user: admin
+lab_ci_user: ci
+lab_npm_scope: "@me1a"
+verdaccio_publishers:
+  - admin
+  - ci
+zot_users:
+  - admin
+lab_org_secrets:
+  - REGISTRY_TOKEN
+  - NPM_TOKEN
+  - CARGO_TOKEN

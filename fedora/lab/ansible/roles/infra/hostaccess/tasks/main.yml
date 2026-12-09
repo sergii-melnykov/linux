@@ -1,0 +1,98 @@
+---
+- name: Require the login user
+  ansible.builtin.fail:
+    msg: "Run as the login user with --ask-become-pass."
+  when: lookup('env', 'USER') in ['', 'root']
+
+- name: Host access directory
+  ansible.builtin.file:
+    path: /etc/lab/hostaccess
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Organization secret script
+  ansible.builtin.copy:
+    src: ensure-org-secrets.py
+    dest: /etc/lab/hostaccess/ensure-org-secrets.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure organization secrets
+  ansible.builtin.command:
+    argv:
+      - python3
+      - /etc/lab/hostaccess/ensure-org-secrets.py
+  environment:
+    LAB_GITEA_ORG: "{{ lab_gitea_org }}"
+    LAB_ORG_SECRETS: "{{ lab_org_secrets | join(',') }}"
+  register: org_secrets
+  changed_when: "'changed' in (org_secrets.stdout | default(''))"
+  no_log: true
+  retries: 12
+  delay: 5
+  until: org_secrets.rc == 0
+
+- name: Read Gitea admin env
+  ansible.builtin.slurp:
+    src: /etc/lab/gitea-admin.env
+  register: gitea_admin_env
+  no_log: true
+
+- name: Read Verdaccio publisher env
+  ansible.builtin.slurp:
+    src: /etc/lab/verdaccio-publish.env
+  register: verdaccio_publish_env
+  no_log: true
+
+- name: Read Kellnr admin env
+  ansible.builtin.slurp:
+    src: /etc/lab/kellnr.env
+  register: kellnr_admin_env
+  no_log: true
+
+- name: Read Zot admin env
+  ansible.builtin.slurp:
+    src: /etc/lab/zot-admin.env
+  register: zot_admin_env
+  no_log: true
+
+- name: Write host client credentials
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/write-host-files.py"
+  environment:
+    LAB_ADMIN_USER: "{{ lab_admin_user }}"
+    LAB_NPM_SCOPE: "{{ lab_npm_scope }}"
+    LAB_CA: "{{ lab_tls_dir }}/rootCA.pem"
+    LAB_GITEA_ADMIN_ENV: "{{ gitea_admin_env.content | b64decode }}"
+    LAB_VERDACCIO_ENV: "{{ verdaccio_publish_env.content | b64decode }}"
+    LAB_KELLNR_ENV: "{{ kellnr_admin_env.content | b64decode }}"
+    LAB_ZOT_ENV: "{{ zot_admin_env.content | b64decode }}"
+  register: host_files
+  changed_when: "'changed' in (host_files.stdout | default(''))"
+  no_log: true
+
+- name: Sync host client tokens from this guest
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/sync-host-tokens.py"
+  environment:
+    LAB_ADMIN_USER: "{{ lab_admin_user }}"
+    LAB_NPM_SCOPE: "{{ lab_npm_scope }}"
+    LAB_CA: "{{ lab_tls_dir }}/rootCA.pem"
+    LAB_GITEA_ADMIN_ENV: "{{ gitea_admin_env.content | b64decode }}"
+    LAB_VERDACCIO_ENV: "{{ verdaccio_publish_env.content | b64decode }}"
+    LAB_KELLNR_ENV: "{{ kellnr_admin_env.content | b64decode }}"
+    LAB_ZOT_ENV: "{{ zot_admin_env.content | b64decode }}"
+  register: host_sync
+  changed_when: "'changed' in (host_sync.stdout | default(''))"
+  no_log: true

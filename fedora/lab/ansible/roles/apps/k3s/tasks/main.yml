@@ -106,6 +106,22 @@
       - --ignore-not-found
   changed_when: false
 
+- name: Wait for the default service account
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - get
+      - serviceaccount
+      - default
+      - --namespace
+      - default
+  register: default_sa
+  until: default_sa.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+
 - name: Apply Zot pull smoke
   ansible.builtin.command:
     argv:
@@ -124,3 +140,32 @@
       - --for=jsonpath={.status.phase}=Succeeded
       - pod/zot-pull
       - --timeout=180s
+
+- name: Read the apps-vm kubeconfig
+  ansible.builtin.slurp:
+    src: /etc/rancher/k3s/k3s.yaml
+  register: apps_kubeconfig
+  no_log: true
+
+- name: Install the runner kubeconfig on infra-vm
+  delegate_to: infra-vm
+  ansible.builtin.copy:
+    dest: /etc/lab/runner/kubeconfig
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ apps_kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://192.168.130.20:6443') | replace('https://localhost:6443', 'https://192.168.130.20:6443') }}"
+  no_log: true
+
+- name: Restart Act Runner with the apps-vm kubeconfig
+  delegate_to: infra-vm
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/runner/compose.yml
+      - up
+      - -d
+      - --force-recreate
+  register: runner_refresh
+  changed_when: (runner_refresh.stdout ~ runner_refresh.stderr) is search('(Started|Created|Recreated|Creating)')

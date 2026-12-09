@@ -1,0 +1,72 @@
+---
+- name: Require the login user
+  ansible.builtin.fail:
+    msg: "Run as the login user with --ask-become-pass."
+  when: lookup('env', 'USER') in ['', 'root']
+
+- name: Lab CA on the host
+  ansible.builtin.stat:
+    path: "{{ lab_tls_dir }}/rootCA.pem"
+  register: lab_ca
+
+- name: Require the lab CA
+  ansible.builtin.fail:
+    msg: "Missing {{ lab_tls_dir }}/rootCA.pem. Run playbooks/host/mkcert.yml first."
+  when: not lab_ca.stat.exists
+
+- name: npm and cargo links to infra-vm
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/apply-client-config.py"
+      - "{{ lab_tls_dir }}/rootCA.pem"
+  register: lab_clients
+  changed_when: lab_clients.stdout == "changed"
+
+- name: Docker cert directory for Zot
+  ansible.builtin.file:
+    path: /etc/docker/certs.d/zot.lab.local
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Docker cert directory for Gitea Packages
+  ansible.builtin.file:
+    path: /etc/docker/certs.d/git.lab.local
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Zot CA for the host docker daemon
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/rootCA.pem"
+    dest: /etc/docker/certs.d/zot.lab.local/ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: Restart Docker
+
+- name: Gitea Packages CA for the host docker daemon
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/rootCA.pem"
+    dest: /etc/docker/certs.d/git.lab.local/ca.crt
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: Restart Docker
+
+- name: Docker Hub mirror on the host
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/merge-docker-mirror.py"
+  become: true
+  register: docker_mirror
+  changed_when: docker_mirror.stdout == "changed"
+  notify: Restart Docker

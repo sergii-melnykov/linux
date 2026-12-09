@@ -23,10 +23,53 @@
     path: /etc/lab/backup/rclone.conf
   register: rclone_conf
 
+- name: Host rclone config is filled
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import pathlib, sys
+        path = pathlib.Path(sys.argv[1])
+        if not path.is_file():
+            raise SystemExit(1)
+        text = path.read_text()
+        if (
+            path.stat().st_size == 0
+            or "[r2]" not in text
+            or "access_key_id = ACCESS_KEY" in text
+            or "secret_access_key = SECRET_ACCESS_KEY" in text
+            or "ACCOUNT_ID.r2.cloudflarestorage.com" in text
+        ):
+            raise SystemExit(2)
+        raise SystemExit(0)
+      - "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/rclone-infra.conf"
+  register: host_rclone_filled
+  changed_when: false
+  failed_when: false
+
+- name: Install rclone config from the host cache
+  ansible.builtin.copy:
+    src: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/rclone-infra.conf"
+    dest: /etc/lab/backup/rclone.conf
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - (not rclone_conf.stat.exists) or (rclone_conf.stat.size | int == 0)
+    - host_rclone_filled.rc == 0
+
+- name: Rclone config state after seed
+  ansible.builtin.stat:
+    path: /etc/lab/backup/rclone.conf
+  register: rclone_conf
+
 - name: Rclone config must already be on the guest
-  ansible.builtin.fail:
-    msg: "Put /etc/lab/backup/rclone.conf on this guest (mode 0600) from rclone.conf.example. Do not commit the filled file."
-  when: not rclone_conf.stat.exists
+  ansible.builtin.debug:
+    msg: "Put /etc/lab/backup/rclone.conf on this guest (mode 0600) from rclone.conf.example. Do not commit the filled file. Backup timer is installed; lifecycle was not applied."
+  when: not rclone_conf.stat.exists or (rclone_conf.stat.size | int) == 0
 
 - name: Rclone config mode
   ansible.builtin.file:
@@ -34,6 +77,7 @@
     owner: root
     group: root
     mode: "0600"
+  when: rclone_conf.stat.exists and (rclone_conf.stat.size | int) > 0
 
 - name: Backup staging parent
   ansible.builtin.file:
@@ -84,7 +128,10 @@
     mode: "0644"
 
 - name: Apply R2 lifecycle rule
-  when: lab_backup_role == 'infra'
+  when:
+    - lab_backup_role == 'infra'
+    - rclone_conf.stat.exists
+    - (rclone_conf.stat.size | int) > 0
   ansible.builtin.command:
     argv:
       - python3
@@ -92,15 +139,34 @@
       - |
         import configparser
         import os
+        import pathlib
         import subprocess
-        conf = configparser.ConfigParser()
-        conf.read("/etc/lab/backup/rclone.conf")
-        section = conf["r2"]
+        err_path = pathlib.Path("/tmp/r2-lifecycle.err")
+        try:
+            raw = pathlib.Path("/etc/lab/backup/rclone.conf").read_text()
+            headers = sum(1 for line in raw.splitlines() if line.strip().startswith("["))
+            err_path.write_text(f"bytes={len(raw)} headers={headers}\n")
+            conf = configparser.ConfigParser()
+            conf.read_string(raw)
+            err_path.write_text(f"bytes={len(raw)} headers={headers} sections={','.join(conf.sections())}\n")
+            section = conf["r2"]
+        except Exception as exc:
+            raw_now = pathlib.Path("/etc/lab/backup/rclone.conf").read_text(errors="replace")
+            headers = sum(1 for line in raw_now.splitlines() if line.strip().startswith("["))
+            sections = ",".join(conf.sections()) if "conf" in locals() else ""
+            err_path.write_text(
+                type(exc).__name__
+                + " "
+                + repr(exc.args)
+                + f" bytes={len(raw_now)} headers={headers} sections={sections}\n"
+            )
+            raise
         env = os.environ.copy()
         env["AWS_ACCESS_KEY_ID"] = section["access_key_id"].strip()
         env["AWS_SECRET_ACCESS_KEY"] = section["secret_access_key"].strip()
         env["AWS_DEFAULT_REGION"] = "auto"
-        subprocess.check_call(
+        endpoint = section["endpoint"].strip()
+        result = subprocess.run(
             [
                 "aws",
                 "s3api",
@@ -108,12 +174,25 @@
                 "--bucket",
                 {{ lab_r2_bucket | to_json }},
                 "--endpoint-url",
-                section["endpoint"].strip(),
+                endpoint,
                 "--region",
                 "auto",
                 "--lifecycle-configuration",
                 "file:///etc/lab/backup/lifecycle.json",
             ],
             env=env,
+            text=True,
+            capture_output=True,
         )
+        if result.returncode != 0:
+            detail = (result.stdout or "") + (result.stderr or "")
+            for secret in (
+                section["access_key_id"].strip(),
+                section["secret_access_key"].strip(),
+                endpoint,
+            ):
+                if secret:
+                    detail = detail.replace(secret, "[redacted]")
+            pathlib.Path("/tmp/r2-lifecycle.err").write_text(detail)
+            raise SystemExit(result.returncode)
   no_log: true

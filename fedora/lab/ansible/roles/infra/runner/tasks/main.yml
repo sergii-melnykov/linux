@@ -19,7 +19,7 @@
       - python3
       - -c
       - |
-        import pathlib, subprocess, sys
+        import os, pathlib, subprocess, sys
         token = subprocess.check_output(
             [
                 "docker-compose",
@@ -33,6 +33,8 @@
                 "gitea",
                 "actions",
                 "generate-runner-token",
+                "--scope",
+                os.environ["LAB_GITEA_ORG"],
             ],
             text=True,
         ).strip()
@@ -41,6 +43,8 @@
         path = pathlib.Path("/etc/lab/runner.env")
         path.write_text(f"GITEA_RUNNER_REGISTRATION_TOKEN={token}\n")
         path.chmod(0o600)
+  environment:
+    LAB_GITEA_ORG: "{{ lab_gitea_org }}"
   register: runner_env_write
   changed_when: true
   no_log: true
@@ -79,6 +83,13 @@
     group: root
     mode: "0644"
 
+- name: Apps kubeconfig state
+  ansible.builtin.stat:
+    path: /etc/rancher/k3s/k3s.yaml
+  delegate_to: apps-vm
+  become: true
+  register: apps_kube_file
+
 - name: Read apps-vm kubeconfig
   ansible.builtin.slurp:
     src: /etc/rancher/k3s/k3s.yaml
@@ -86,6 +97,7 @@
   become: true
   register: apps_kubeconfig
   no_log: true
+  when: apps_kube_file.stat.exists
 
 - name: Install runner kubeconfig
   ansible.builtin.copy:
@@ -95,6 +107,21 @@
     mode: "0644"
     content: "{{ apps_kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://192.168.130.20:6443') }}"
   no_log: true
+  when: apps_kube_file.stat.exists
+
+- name: Placeholder runner kubeconfig until apps-vm k3s exists
+  ansible.builtin.copy:
+    dest: /etc/lab/runner/kubeconfig
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      apiVersion: v1
+      kind: Config
+      clusters: []
+      contexts: []
+      users: []
+  when: not apps_kube_file.stat.exists
 
 - name: Job CA bundle
   ansible.builtin.shell:

@@ -58,6 +58,14 @@
     group: root
     mode: "0644"
 
+- name: Gitea identity script
+  ansible.builtin.copy:
+    src: identity.py
+    dest: /etc/lab/gitea/identity.py
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Start Postgres and Gitea
   ansible.builtin.command:
     argv:
@@ -68,3 +76,19 @@
       - -d
   register: compose_up
   changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: Ensure Gitea admin, organization, and ci user
+  ansible.builtin.command:
+    argv:
+      - python3
+      - /etc/lab/gitea/identity.py
+  environment:
+    LAB_GITEA_ORG: "{{ lab_gitea_org }}"
+    LAB_ADMIN_USER: "{{ lab_admin_user }}"
+    LAB_CI_USER: "{{ lab_ci_user }}"
+  register: gitea_identity
+  changed_when: "'changed' in (gitea_identity.stdout | default(''))"
+  no_log: true
+  retries: 24
+  delay: 5
+  until: gitea_identity.rc == 0

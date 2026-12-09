@@ -141,10 +141,17 @@
         </target>
       </pool>
 
+- name: Lab image pool status
+  community.libvirt.virt_pool:
+    name: lab-images
+    command: status
+  register: lab_pool_status
+
 - name: Build the lab image pool
   community.libvirt.virt_pool:
     name: lab-images
     command: build
+  when: lab_pool_status.status != "active"
 
 - name: Start the lab image pool
   community.libvirt.virt_pool:
