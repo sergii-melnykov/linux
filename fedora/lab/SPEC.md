@@ -105,5 +105,5 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 13 | Backup only on apps-vm: `pg_dump` of notebook, `mariadb-dump` of nadom, tar of volume `nadom-image`. Remove the role from infra-vm, the k3s artifacts, `awscli`, and the lifecycle task. | done |
 | 14 | Host firewall: lab cannot reach the home LAN or the host. apps-vm nftables. Caddy refuses apps-vm on npm and cargo. | done |
 | 15 | NetworkPolicy per app namespace. `unattended-upgrades` on both guests. | done |
-| 16 | `playbooks/verify.yml` replaces `verify.sh`. Delete `checks/*.sh`. `ansible.posix.firewalld` replaces the `firewall-cmd` shell task. | open |
+| 16 | `playbooks/verify.yml` replaces `verify.sh`. Delete `checks/*.sh`. `ansible.posix.firewalld` replaces the `firewall-cmd` shell task. | done |
 | 17 | README: one command, vault, the new backup scope. | open |

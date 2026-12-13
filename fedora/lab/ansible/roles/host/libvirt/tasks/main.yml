@@ -267,18 +267,19 @@
     dest: /etc/libvirt/hooks/network
     mode: "0755"
 
+# ansible.posix.firewalld 2.2.2 has no option for policies (ingress and egress
+# zones), so the policy is a permanent firewalld file and a reload applies it.
 - name: firewalld policy docker to libvirt (devcontainers reach the lab VMs)
-  ansible.builtin.shell: |
-    set -e
-    if firewall-cmd --permanent --get-policies | tr ' ' '\n' | grep -qx docker-to-lab; then exit 0; fi
-    firewall-cmd --permanent --new-policy=docker-to-lab
-    firewall-cmd --permanent --policy=docker-to-lab --add-ingress-zone=docker
-    firewall-cmd --permanent --policy=docker-to-lab --add-egress-zone=libvirt
-    firewall-cmd --permanent --policy=docker-to-lab --set-target=ACCEPT
-    firewall-cmd --reload
-    echo changed
-  register: docker_to_lab
-  changed_when: "'changed' in docker_to_lab.stdout"
+  ansible.builtin.copy:
+    src: docker-to-lab.xml
+    dest: /etc/firewalld/policies/docker-to-lab.xml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload firewalld
+
+- name: Apply the firewalld policy before the guests start
+  ansible.builtin.meta: flush_handlers
 
 - name: restorecon binary
   ansible.builtin.stat:

@@ -8,8 +8,5 @@ Found by reading the code on 2026-12-13. Nothing here was checked on running gue
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 14 | Acceptance is `lab/verify.sh`. It checks R2 for infra and apps, and has no `melnykov`, isolation, or `not deployed` case. | `playbooks/verify.yml` ([../SPEC.md](../SPEC.md#acceptance)) | 16 |
-| 15 | `lab/checks/` holds 13 shell scripts. | Deleted | 16 |
-| 16 | The docker-to-lab firewalld policy is a `shell` task with `firewall-cmd`. `ansible.posix` is not in `requirements.yml`. | `ansible.posix.firewalld` | 16 |
 | 17 | The README tells the reader to place `rclone.conf` and the token on the guests by hand and to run `verify.sh`. | One command, vault, the new backup scope | 17 |
 | 18 | Host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, and `notebook.service` still run. No `host/cutover.yml`. | Stopped by an explicit cutover play | 10 |

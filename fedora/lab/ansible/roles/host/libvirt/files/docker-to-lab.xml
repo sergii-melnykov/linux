@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Devcontainers on docker0 reach the lab guests. Managed by Ansible. -->
+<policy target="ACCEPT">
+  <ingress-zone name="docker"/>
+  <egress-zone name="libvirt"/>
+</policy>

@@ -1,31 +1,289 @@
 ---
-# The acceptance seam. Last play of site.yml. Checks behavior visible from the host.
-- name: melnykov is unchanged
+# The acceptance seam: the last play of site.yml, and the only one.
+# Checks behavior visible from the host and fails closed: every check that
+# cannot run counts as a failure. It does not assert image tags, the
+# Caddyfile, or SQL schema. Each play collects its failures and asserts once.
+
+- name: Host view of the lab
   hosts: hypervisor
   connection: local
-  become: true
+  become: false
   gather_facts: false
+  vars:
+    lab_names:
+      git.lab.local: 192.168.130.10
+      npm.lab.local: 192.168.130.10
+      cargo.lab.local: 192.168.130.10
+      zot.lab.local: 192.168.130.10
+      nadom.lab.local: 192.168.130.20
+      notebook.lab.local: 192.168.130.20
+    lab_urls:
+      - https://git.lab.local/
+      - https://npm.lab.local/
+      - https://cargo.lab.local/api/v1/health
+      - https://zot.lab.local/v2/
   tasks:
+    - name: Host network facts (home LAN gateway for the isolation check)
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: Resolve the lab names
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, "{{ item.key }}"]
+      loop: "{{ lab_names | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      register: name_lookup
+      changed_when: false
+      failed_when: false
+
+    - name: HTTPS with the mkcert CA
+      ansible.builtin.uri:
+        url: "{{ item }}"
+        ca_path: "{{ lab_tls_dir }}/rootCA.pem"
+        timeout: 15
+        status_code: 200
+      loop: "{{ lab_urls }}"
+      register: https_check
+      failed_when: false
+
     - name: Read melnykov after the run
       ansible.builtin.command:
         argv:
           - python3
           - "{{ playbook_dir }}/../roles/host/libvirt/files/domain-snapshot.py"
           - melnykov
+      become: true
       register: melnykov_after_raw
       changed_when: false
+      failed_when: false
 
     - name: No snapshot from the start of site.yml
       ansible.builtin.debug:
         msg: verify.yml ran without site.yml, so there is no melnykov snapshot to compare.
       when: lab_melnykov_before is not defined
 
-    - name: melnykov has the same state and XML as before the run
+    - name: Host failures
+      ansible.builtin.set_fact:
+        host_failures: >-
+          {%- set out = [] -%}
+          {%- for r in name_lookup.results -%}
+          {%-   set got = (r.stdout_lines | default([]) | first | default('')).split(' ') | first -%}
+          {%-   if r.rc != 0 or got != r.item.value -%}
+          {%-     set _ = out.append(r.item.key ~ ' resolves to ' ~ (got or 'nothing') ~ ', want ' ~ r.item.value) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- for r in https_check.results -%}
+          {%-   if r.status | default(-1) != 200 -%}
+          {%-     set _ = out.append('HTTPS ' ~ r.item ~ ' returned ' ~ (r.status | default('none')) ~ ': ' ~ (r.msg | default(''))) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- if melnykov_after_raw.rc != 0 -%}
+          {%-   set _ = out.append('could not read domain melnykov: ' ~ melnykov_after_raw.stderr) -%}
+          {%- elif lab_melnykov_before is defined and lab_melnykov_before.defined
+                and (melnykov_after_raw.stdout | from_json) != lab_melnykov_before -%}
+          {%-   set _ = out.append('domain melnykov changed during the run') -%}
+          {%- endif -%}
+          {{ out | join('; ') }}
+
+    - name: Host checks pass
       ansible.builtin.assert:
-        that:
-          - not lab_melnykov_before.defined or melnykov_after == lab_melnykov_before
-        fail_msg: domain melnykov changed during the run
-        quiet: true
-      vars:
-        melnykov_after: "{{ melnykov_after_raw.stdout | from_json }}"
-      when: lab_melnykov_before is defined
+        that: host_failures | length == 0
+        fail_msg: "{{ host_failures }}"
+        success_msg: names, HTTPS, and melnykov ok
+
+- name: apps-vm view of the lab
+  hosts: apps
+  become: true
+  gather_facts: false
+  vars:
+    lab_home_gateway: "{{ hostvars['localhost'].ansible_default_ipv4.gateway | default('') }}"
+  tasks:
+    - name: Node status
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, get, nodes, -o, json]
+      register: nodes_raw
+      changed_when: false
+      failed_when: false
+
+    - name: Which Compose projects are deployed
+      ansible.builtin.include_role:
+        name: compose
+        tasks_from: images.yml
+
+    - name: Deployed project names
+      ansible.builtin.set_fact:
+        deployed_projects: "{{ lab_compose_state | dict2items | selectattr('value.deployed') | map(attribute='key') | list }}"
+
+    - name: Projects that are not deployed
+      ansible.builtin.debug:
+        msg: "{{ item.key }}: not deployed (APP_TAG={{ item.value.tag or 'unset' }})"
+      loop: "{{ lab_compose_state | dict2items | rejectattr('value.deployed') | list }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Services of each deployed project
+      ansible.builtin.command:
+        argv:
+          - docker-compose
+          - --env-file
+          - /etc/lab/{{ item }}.env
+          - -f
+          - /etc/lab/{{ item }}/compose.yml
+          - config
+          - --services
+      loop: "{{ deployed_projects }}"
+      register: compose_services
+      changed_when: false
+      failed_when: false
+
+    - name: Running services of each deployed project
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --filter
+          - label=com.docker.compose.project={{ item }}
+          - --filter
+          - status=running
+          - --format
+          - '{% raw %}{{.Label "com.docker.compose.service"}}{% endraw %}'
+      loop: "{{ deployed_projects }}"
+      register: compose_running
+      changed_when: false
+      failed_when: false
+
+    - name: Recent backup in R2
+      ansible.builtin.command:
+        argv:
+          - rclone
+          - lsf
+          - --config
+          - /etc/lab/backup/rclone.conf
+          - --files-only
+          - -R
+          - --max-age
+          - 2d
+          - "r2:{{ lab_r2_bucket }}/{{ lab_r2_prefix }}/apps"
+      register: backup_recent
+      changed_when: false
+      failed_when: false
+      when: deployed_projects | length > 0
+
+    - name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket, sys
+            host = sys.argv[1]
+            for port in (53, 80, 443):
+                try:
+                    socket.create_connection((host, port), timeout=3).close()
+                except OSError:
+                    continue
+                print(f"{host}:{port} answered")
+                sys.exit(1)
+          - "{{ lab_home_gateway }}"
+      register: lan_closed
+      changed_when: false
+      failed_when: false
+      when: lab_home_gateway | length > 0
+
+    - name: Host is closed beyond DNS and DHCP (SSH)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket, sys
+            try:
+                socket.create_connection(("192.168.130.1", 22), timeout=3).close()
+            except OSError:
+                sys.exit(0)
+            print("192.168.130.1:22 answered")
+            sys.exit(1)
+      register: host_closed
+      changed_when: false
+      failed_when: false
+
+    - name: DNS through the host still works
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, deb.debian.org]
+      register: dns_works
+      changed_when: false
+      failed_when: false
+
+    - name: npm and cargo refuse apps-vm
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --max-time
+          - "10"
+          - --cacert
+          - /etc/lab/tls/rootCA.pem
+          - --resolve
+          - "{{ item }}:443:192.168.130.10"
+          - "https://{{ item }}/"
+      loop: [npm.lab.local, cargo.lab.local]
+      register: registry_refused
+      changed_when: false
+      failed_when: false
+
+    - name: apps-vm failures
+      ansible.builtin.set_fact:
+        apps_failures: >-
+          {%- set out = [] -%}
+          {%- if nodes_raw.rc != 0 -%}
+          {%-   set _ = out.append('kubectl get nodes failed: ' ~ nodes_raw.stderr) -%}
+          {%- else -%}
+          {%-   set nodes = (nodes_raw.stdout | from_json)['items'] -%}
+          {%-   set ready = nodes | map(attribute='status.conditions') | map('selectattr', 'type', 'equalto', 'Ready')
+                  | map('map', attribute='status') | map('first') | list -%}
+          {%-   if ready | length == 0 or ready | reject('equalto', 'True') | list | length > 0 -%}
+          {%-     set _ = out.append('apps-vm node is not Ready: ' ~ ready) -%}
+          {%-   endif -%}
+          {%- endif -%}
+          {%- for s in compose_services.results -%}
+          {%-   set r = compose_running.results[loop.index0] -%}
+          {%-   set missing = s.stdout_lines | default([]) | difference(r.stdout_lines | default([])) -%}
+          {%-   if s.rc != 0 or r.rc != 0 or s.stdout_lines | length == 0 or missing -%}
+          {%-     set _ = out.append(s.item ~ ' not running: ' ~ (missing | join(', ') or s.stderr or r.stderr)) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- if backup_recent is not skipped -%}
+          {%-   if backup_recent.rc != 0 -%}
+          {%-     set _ = out.append('rclone lsf failed: ' ~ backup_recent.stderr) -%}
+          {%-   elif backup_recent.stdout | trim | length == 0 -%}
+          {%-     set _ = out.append('no backup object under lab/apps younger than two days') -%}
+          {%-   endif -%}
+          {%- endif -%}
+          {%- if lan_closed is skipped -%}
+          {%-   set _ = out.append('no home LAN gateway in host facts') -%}
+          {%- elif lan_closed.rc != 0 -%}
+          {%-   set _ = out.append('apps-vm reaches the home LAN: ' ~ lan_closed.stdout) -%}
+          {%- endif -%}
+          {%- if host_closed.rc != 0 -%}
+          {%-   set _ = out.append('apps-vm reaches the host: ' ~ host_closed.stdout) -%}
+          {%- endif -%}
+          {%- if dns_works.rc != 0 -%}
+          {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
+          {%- endif -%}
+          {%- for r in registry_refused.results -%}
+          {%-   if r.stdout != '403' -%}
+          {%-     set _ = out.append(r.item ~ ' answered apps-vm with ' ~ (r.stdout or r.stderr)) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {{ out | join('; ') }}
+
+    - name: apps-vm checks pass
+      ansible.builtin.assert:
+        that: apps_failures | length == 0
+        fail_msg: "{{ apps_failures }}"
+        success_msg: node, Compose, backup, and isolation ok

@@ -29,7 +29,7 @@ ansible-playbook playbooks/site.yml -K --ask-vault-pass
 Use the stock tool that owns the job. No custom installer, supervisor, or retention loop.
 
 - A person runs only `ansible-playbook`. A helper script inside a role is allowed where no stock module does the job (Gitea, Verdaccio, Kellnr, and Zot bootstrap; the FORWARD helper). Ansible installs and calls it.
-- Where a module exists, use it: `ansible.posix.firewalld` and not `firewall-cmd` in a shell task, `uri` and `assert` in `verify.yml`.
+- Where a module exists, use it: `ansible.posix.firewalld` and not `firewall-cmd` in a shell task, `uri` and `assert` in `verify.yml`. `ansible.posix.firewalld` 2.2.2 cannot define a firewalld policy, so the docker-to-lab policy is a file in `/etc/firewalld/policies` and a `systemd` reload.
 - A new service is a file in a play, not a new `.sh`.
 - Collections: `community.libvirt` 2.4.0 and `ansible.posix`, pinned in `ansible/requirements.yml`.
 - Do not shell out to `virsh`. `qemu-img create -b` stays a command task: `virt_volume` clones a pool volume and does not create a backing file.
