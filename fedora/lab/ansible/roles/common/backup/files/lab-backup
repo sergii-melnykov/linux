@@ -1,39 +1,52 @@
 #!/usr/bin/env bash
+# Nightly backup of the public Compose apps on apps-vm to R2.
+# Artifacts: notebook.sql.gz, nadom.sql.gz, nadom-image.tar.
+# A project that is not running is skipped. Any failed dump fails the unit
+# before anything is uploaded.
 set -euo pipefail
-
-role="${1:?usage: lab-backup infra|apps}"
-case "$role" in
-  infra|apps) ;;
-  *)
-    echo "usage: lab-backup infra|apps" >&2
-    exit 1
-    ;;
-esac
 
 : "${LAB_R2_BUCKET:?}"
 : "${LAB_R2_PREFIX:?}"
 
 conf=/etc/lab/backup/rclone.conf
-if [[ ! -f "$conf" ]]; then
-  echo "missing $conf" >&2
-  exit 1
-fi
+[[ -f "$conf" ]] || { echo "missing $conf" >&2; exit 1; }
 
 stage=/var/lib/lab/backup/staging
 rm -rf "$stage"
 mkdir -p "$stage"
 
-if [[ "$role" == "infra" ]]; then
-  docker-compose -f /etc/lab/gitea/compose.yml exec -T postgres \
-    pg_dump -U gitea gitea > "${stage}/gitea.sql"
-  for volume in gitea_gitea verdaccio_verdaccio kellnr_kellnr zot_zot; do
-    mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' "$volume")"
-    tar -C "$mountpoint" -cf "${stage}/${volume}.tar" .
-  done
+compose() {
+  local project="$1"
+  shift
+  docker-compose --env-file "/etc/lab/${project}.env" -f "/etc/lab/${project}/compose.yml" "$@"
+}
+
+running() {
+  local project="$1" service="$2"
+  [[ -f "/etc/lab/${project}/compose.yml" ]] || return 1
+  [[ -n "$(compose "$project" ps -q "$service" 2>/dev/null)" ]]
+}
+
+if running notebook postgres; then
+  compose notebook exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \
+    | gzip > "${stage}/notebook.sql.gz"
 else
-  sqlite3 /var/lib/rancher/k3s/server/db/state.db ".backup ${stage}/k3s-state.db"
-  mkdir -p /var/lib/rancher/k3s/storage
-  tar -C /var/lib/rancher/k3s/storage -cf "${stage}/k3s-storage.tar" .
+  echo "notebook is not deployed, skipped"
+fi
+
+if running nadom db; then
+  compose nadom exec -T db sh -c \
+    'mariadb-dump --single-transaction --routines -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
+    | gzip > "${stage}/nadom.sql.gz"
+  mountpoint="$(docker volume inspect --format '{{.Mountpoint}}' nadom_nadom-image)"
+  tar -C "$mountpoint" -cf "${stage}/nadom-image.tar" .
+else
+  echo "nadom is not deployed, skipped"
+fi
+
+if [[ -z "$(ls -A "$stage")" ]]; then
+  echo "nothing deployed, nothing uploaded"
+  exit 0
 fi
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -41,4 +54,4 @@ rclone copy \
   --config "$conf" \
   --header-upload "Cache-Control: no-transform" \
   "$stage" \
-  "r2:${LAB_R2_BUCKET}/${LAB_R2_PREFIX}/${role}/${stamp}/"
+  "r2:${LAB_R2_BUCKET}/${LAB_R2_PREFIX}/apps/${stamp}/"

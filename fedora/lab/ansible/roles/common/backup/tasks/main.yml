@@ -1,11 +1,7 @@
 ---
-- name: Backup role for this guest
-  ansible.builtin.set_fact:
-    lab_backup_role: "{{ 'infra' if 'infra' in group_names else 'apps' }}"
-
 - name: Backup packages
   ansible.builtin.apt:
-    name: "{{ ['rclone', 'awscli'] if lab_backup_role == 'infra' else ['rclone', 'sqlite3'] }}"
+    name: rclone
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -66,79 +62,26 @@
     enabled: true
     state: started
 
-- name: Lifecycle rule
-  when: lab_backup_role == 'infra'
-  ansible.builtin.template:
-    src: lifecycle.json.j2
-    dest: /etc/lab/backup/lifecycle.json
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Apply R2 lifecycle rule
-  when:
-    - lab_backup_role == 'infra'
+- name: Backups already in R2
   ansible.builtin.command:
     argv:
-      - python3
-      - -c
-      - |
-        import configparser
-        import os
-        import pathlib
-        import subprocess
-        err_path = pathlib.Path("/tmp/r2-lifecycle.err")
-        try:
-            raw = pathlib.Path("/etc/lab/backup/rclone.conf").read_text()
-            headers = sum(1 for line in raw.splitlines() if line.strip().startswith("["))
-            err_path.write_text(f"bytes={len(raw)} headers={headers}\n")
-            conf = configparser.ConfigParser()
-            conf.read_string(raw)
-            err_path.write_text(f"bytes={len(raw)} headers={headers} sections={','.join(conf.sections())}\n")
-            section = conf["r2"]
-        except Exception as exc:
-            raw_now = pathlib.Path("/etc/lab/backup/rclone.conf").read_text(errors="replace")
-            headers = sum(1 for line in raw_now.splitlines() if line.strip().startswith("["))
-            sections = ",".join(conf.sections()) if "conf" in locals() else ""
-            err_path.write_text(
-                type(exc).__name__
-                + " "
-                + repr(exc.args)
-                + f" bytes={len(raw_now)} headers={headers} sections={sections}\n"
-            )
-            raise
-        env = os.environ.copy()
-        env["AWS_ACCESS_KEY_ID"] = section["access_key_id"].strip()
-        env["AWS_SECRET_ACCESS_KEY"] = section["secret_access_key"].strip()
-        env["AWS_DEFAULT_REGION"] = "auto"
-        endpoint = section["endpoint"].strip()
-        result = subprocess.run(
-            [
-                "aws",
-                "s3api",
-                "put-bucket-lifecycle-configuration",
-                "--bucket",
-                {{ lab_r2_bucket | to_json }},
-                "--endpoint-url",
-                endpoint,
-                "--region",
-                "auto",
-                "--lifecycle-configuration",
-                "file:///etc/lab/backup/lifecycle.json",
-            ],
-            env=env,
-            text=True,
-            capture_output=True,
-        )
-        if result.returncode != 0:
-            detail = (result.stdout or "") + (result.stderr or "")
-            for secret in (
-                section["access_key_id"].strip(),
-                section["secret_access_key"].strip(),
-                endpoint,
-            ):
-                if secret:
-                    detail = detail.replace(secret, "[redacted]")
-            pathlib.Path("/tmp/r2-lifecycle.err").write_text(detail)
-            raise SystemExit(result.returncode)
-  no_log: true
+      - rclone
+      - lsf
+      - --config
+      - /etc/lab/backup/rclone.conf
+      - --files-only
+      - -R
+      - --max-depth
+      - "2"
+      - "r2:{{ lab_r2_bucket }}/{{ lab_r2_prefix }}/apps"
+  register: backup_objects
+  changed_when: false
+  when: lab_compose_state | dict2items | selectattr('value.deployed') | list | length > 0
+
+- name: First backup when a project is deployed and R2 holds none
+  ansible.builtin.systemd:
+    name: lab-backup.service
+    state: started
+  when:
+    - backup_objects is not skipped
+    - backup_objects.stdout | trim | length == 0

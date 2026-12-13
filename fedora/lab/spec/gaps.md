@@ -8,9 +8,6 @@ Found by reading the code on 2026-12-13. Nothing here was checked on running gue
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 6 | Role `backup` runs on both guests. It uploads the Gitea, Verdaccio, Kellnr, and Zot volumes, the k3s `state.db`, and `k3s/storage`. | Role only in the apps play, three artifacts ([backup.md](backup.md)) | 13 |
-| 7 | No SQL dump of nadom or notebook and no copy of volume `nadom-image` reaches R2. | `notebook.sql.gz`, `nadom.sql.gz`, `nadom-image.tar` | 13 |
-| 8 | The infra play installs `awscli` and applies the R2 lifecycle rule. | Lifecycle is a dashboard setting | 13 |
 | 9 | `allow-forward.sh` accepts every packet from `virbr-lab`. | Home LAN and the host are closed to the lab ([network-security.md](network-security.md#host-firewall)) | 14 |
 | 10 | apps-vm has no firewall. | nftables by the port table ([network-security.md](network-security.md#apps-vm-firewall)) | 14 |
 | 11 | Caddy serves `npm.lab.local` and `cargo.lab.local` to any source. | Refuse `192.168.130.20` | 14 |

@@ -24,4 +24,34 @@
     - zot
     - runner
     - hostaccess
-    - backup
+  post_tasks:
+    # infra-vm is not backed up (spec/backup.md). Remove what older runs installed,
+    # including the R2 key.
+    - name: Stop the old backup timer
+      ansible.builtin.systemd:
+        name: lab-backup.timer
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Remove the old backup files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/lab-backup.timer
+        - /etc/systemd/system/lab-backup.service
+        - /usr/local/sbin/lab-backup
+        - /etc/lab/backup
+        - /var/lib/lab/backup
+      register: old_backup
+
+    - name: Reload systemd after removing the old backup units
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: old_backup is changed
+
+    - name: Remove awscli
+      ansible.builtin.apt:
+        name: awscli
+        state: absent
