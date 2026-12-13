@@ -8,8 +8,6 @@ Found by reading the code on 2026-12-13. Nothing here was checked on running gue
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 12 | App namespaces have no NetworkPolicy. | Ingress only from Traefik and the same namespace | 15 |
-| 13 | `unattended-upgrades` is not installed on the guests. | Installed on both | 15 |
 | 14 | Acceptance is `lab/verify.sh`. It checks R2 for infra and apps, and has no `melnykov`, isolation, or `not deployed` case. | `playbooks/verify.yml` ([../SPEC.md](../SPEC.md#acceptance)) | 16 |
 | 15 | `lab/checks/` holds 13 shell scripts. | Deleted | 16 |
 | 16 | The docker-to-lab firewalld policy is a `shell` task with `firewall-cmd`. `ansible.posix` is not in `requirements.yml`. | `ansible.posix.firewalld` | 16 |

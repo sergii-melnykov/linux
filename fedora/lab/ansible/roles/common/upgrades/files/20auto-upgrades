@@ -1,0 +1,3 @@
+// Managed by Ansible. Debian's default origins in 50unattended-upgrades are security updates.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";

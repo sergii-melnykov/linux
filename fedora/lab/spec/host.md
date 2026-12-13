@@ -9,7 +9,7 @@ Everything is under `linux/fedora/lab/`: the spec, and one Ansible tree `ansible
 - `playbooks/host`, `roles/host`: the Fedora machine.
 - `playbooks/infra`, `roles/infra`: infra-vm.
 - `playbooks/apps`, `roles/apps`: apps-vm.
-- `roles/common`: `tls` and `backup`.
+- `roles/common`: `tls`, `backup`, and `upgrades`.
 - `playbooks/site.yml`, `playbooks/verify.yml`: the single run and the acceptance play.
 
 `roles_path` searches the four role directories, so a play names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are until phase 10.
