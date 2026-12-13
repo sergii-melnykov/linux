@@ -1,0 +1,10 @@
+---
+- name: Restart Zot
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/zot/compose.yml
+      - restart
+      - zot
+  changed_when: true

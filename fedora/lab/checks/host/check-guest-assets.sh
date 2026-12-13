@@ -27,7 +27,7 @@ for needle in (
         errors.append(f"user-data.yaml.tpl missing {needle!r}")
 
 expected = {
-    "infra-vm": ("4", "8192", "100", "52:54:00:1a:b0:10", "192.168.130.10"),
+    "infra-vm": ("4", "8192", "150", "52:54:00:1a:b0:10", "192.168.130.10"),
     "apps-vm": ("6", "12288", "80", "52:54:00:1a:b0:20", "192.168.130.20"),
 }
 
@@ -80,7 +80,7 @@ for needle in (
     "command: modify",
     "state: present",
     'checksum: "sha512:{{ debian_sha512 }}"',
-    "autostart: \"{{ item.name == 'infra-vm' }}\"",
+    "name: Autostart both guests\n  community.libvirt.virt:\n    name: \"{{ item.name }}\"\n    autostart: true",
     "name: virtqemud.service",
     "/usr/local/sbin/lab-allow-forward.sh",
     "ExecStartPost=/usr/local/sbin/lab-allow-forward.sh",

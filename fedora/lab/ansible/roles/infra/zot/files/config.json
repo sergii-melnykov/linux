@@ -47,6 +47,11 @@
           "urls": ["https://ghcr.io"],
           "onDemand": true,
           "tlsVerify": true
+        },
+        {
+          "urls": ["https://mcr.microsoft.com"],
+          "onDemand": true,
+          "tlsVerify": true
         }
       ]
     }

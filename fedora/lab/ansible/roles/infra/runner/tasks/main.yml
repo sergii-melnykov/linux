@@ -83,33 +83,22 @@
     group: root
     mode: "0644"
 
-- name: Apps kubeconfig state
+# The apps play writes the real kubeconfig: a lab-ci ServiceAccount token that is
+# admin only in the app namespaces. This role never copies the k3s admin file.
+- name: Runner kubeconfig state
   ansible.builtin.stat:
-    path: /etc/rancher/k3s/k3s.yaml
-  delegate_to: apps-vm
-  become: true
-  register: apps_kube_file
+    path: /etc/lab/runner/kubeconfig
+  register: runner_kube_file
 
-- name: Read apps-vm kubeconfig
-  ansible.builtin.slurp:
-    src: /etc/rancher/k3s/k3s.yaml
-  delegate_to: apps-vm
-  become: true
-  register: apps_kubeconfig
-  no_log: true
-  when: apps_kube_file.stat.exists
+- name: Look for k3s admin credentials in the runner kubeconfig
+  ansible.builtin.command:
+    argv: [grep, -q, client-key-data, /etc/lab/runner/kubeconfig]
+  register: runner_kube_admin
+  changed_when: false
+  failed_when: runner_kube_admin.rc > 1
+  when: runner_kube_file.stat.exists
 
-- name: Install runner kubeconfig
-  ansible.builtin.copy:
-    dest: /etc/lab/runner/kubeconfig
-    owner: root
-    group: root
-    mode: "0644"
-    content: "{{ apps_kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://192.168.130.20:6443') }}"
-  no_log: true
-  when: apps_kube_file.stat.exists
-
-- name: Placeholder runner kubeconfig until apps-vm k3s exists
+- name: Placeholder runner kubeconfig until the apps play writes one
   ansible.builtin.copy:
     dest: /etc/lab/runner/kubeconfig
     owner: root
@@ -121,7 +110,10 @@
       clusters: []
       contexts: []
       users: []
-  when: not apps_kube_file.stat.exists
+  register: runner_kube_placeholder
+  when: >-
+    not runner_kube_file.stat.exists
+    or runner_kube_admin.rc == 0
 
 - name: Job CA bundle
   ansible.builtin.shell:
@@ -138,3 +130,15 @@
       - -d
   register: compose_up
   changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+# The kubeconfig is bind-mounted by path; a new inode is visible only after recreate.
+- name: Recreate Act Runner after the kubeconfig was replaced
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/runner/compose.yml
+      - up
+      - -d
+      - --force-recreate
+  when: runner_kube_placeholder is changed

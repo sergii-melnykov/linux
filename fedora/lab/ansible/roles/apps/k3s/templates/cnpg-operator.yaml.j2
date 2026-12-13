@@ -1,0 +1,12 @@
+# CloudNativePG operator, once per cluster. Application charts and CI do not install it.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: cnpg
+  namespace: kube-system
+spec:
+  repo: https://cloudnative-pg.github.io/charts
+  chart: cloudnative-pg
+  version: "{{ lab_cnpg_chart_version }}"
+  targetNamespace: cnpg-system
+  createNamespace: true

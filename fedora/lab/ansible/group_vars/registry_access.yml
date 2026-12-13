@@ -10,4 +10,5 @@ zot_users:
 lab_org_secrets:
   - REGISTRY_TOKEN
   - NPM_TOKEN
+  - NPM_LAB_TOKEN
   - CARGO_TOKEN

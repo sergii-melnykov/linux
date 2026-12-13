@@ -1,0 +1,78 @@
+# CI deploy access. lab-ci is admin only inside the listed app namespaces.
+# It cannot create namespaces, touch kube-system, or read cluster-scoped objects.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lab-ci
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lab-ci
+  namespace: lab-ci
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lab-ci-token
+  namespace: lab-ci
+  annotations:
+    kubernetes.io/service-account.name: lab-ci
+type: kubernetes.io/service-account-token
+---
+# The stock admin role does not cover CloudNativePG resources.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lab-ci-cnpg
+rules:
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["*"]
+    verbs: ["*"]
+{% for app in lab_k3s_apps %}
+{% for ns in [app, app ~ '-staging'] %}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ ns }}
+  labels:
+    lab.me1a.fyi/app: {{ app }}
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lab-ci-admin
+  namespace: {{ ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - kind: ServiceAccount
+    name: lab-ci
+    namespace: lab-ci
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lab-ci-cnpg
+  namespace: {{ ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lab-ci-cnpg
+subjects:
+  - kind: ServiceAccount
+    name: lab-ci
+    namespace: lab-ci
+{% endfor %}
+{% endfor %}

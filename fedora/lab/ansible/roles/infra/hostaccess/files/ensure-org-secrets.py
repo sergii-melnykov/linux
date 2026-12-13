@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 COMPOSE = "/etc/lab/gitea/compose.yml"
-WANTED = ("REGISTRY_TOKEN", "NPM_TOKEN", "CARGO_TOKEN")
+WANTED = ("REGISTRY_TOKEN", "NPM_TOKEN", "NPM_LAB_TOKEN", "CARGO_TOKEN")
 
 
 def missing_secrets(existing, wanted):
@@ -34,6 +34,7 @@ def main():
     values = {
         "REGISTRY_TOKEN": ci["GITEA_CI_TOKEN"],
         "NPM_TOKEN": verdaccio["VERDACCIO_TOKEN_ci"],
+        "NPM_LAB_TOKEN": verdaccio["VERDACCIO_TOKEN_ci"],
         "CARGO_TOKEN": kellnr_ci["KELLNR_CI_TOKEN"],
     }
     token = admin["GITEA_ADMIN_TOKEN"]

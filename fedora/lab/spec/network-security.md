@@ -1,0 +1,89 @@
+# Network security
+
+Part of [../SPEC.md](../SPEC.md).
+
+## Threat model
+
+`nadom` (OpenCart 2.3, PHP 7.4), `notebook`, and some staging apps are public. Assume one of them is compromised and the attacker runs code in a container or a Pod on apps-vm. The attacker must not reach:
+
+- the home LAN or the Fedora host,
+- `melnykov`,
+- private npm packages and crates,
+- the Gitea admin, the k3s admin kubeconfig, or another app's namespace.
+
+The attacker can still reach the internet, public images in Zot, and whatever the compromised app itself holds. That is accepted.
+
+## Host firewall
+
+Applies to traffic that enters the host from `virbr-lab`.
+
+| From | To | Rule |
+| --- | --- | --- |
+| lab | internet | accept |
+| lab | `192.168.130.0/24` | accept (guest to guest stays on the bridge) |
+| lab | any other RFC1918 or link-local address | drop |
+| lab | the host itself | accept DNS and DHCP only |
+| host | lab | accept |
+| `docker0` (devcontainers) | lab | accept |
+
+`lab-allow-forward.sh` owns the FORWARD part and stays idempotent. The libvirt hook and the k3s drop-in re-apply it. `melnykov` uses user-mode NAT and is not on this path.
+
+## apps-vm firewall
+
+nftables on the guest, installed by the apps play.
+
+Inbound:
+
+| Port | Allowed source |
+| --- | --- |
+| 22 | host `192.168.130.1`, infra-vm |
+| 80, 443 | host |
+| 6443 | host, infra-vm |
+| 9001, 9002 | the guest itself and the Pod CIDR (Traefik reaches Compose) |
+
+Everything else inbound is dropped. `cloudflared` dials out and needs no inbound port.
+
+Outbound from Pods and containers:
+
+- to infra-vm: TCP 443 only,
+- to the host and to other private ranges: dropped,
+- to the internet: accept.
+
+## infra-vm
+
+- Caddy refuses source `192.168.130.20` on `npm.lab.local` and `cargo.lab.local`. apps-vm needs only `git.lab.local` and `zot.lab.local`.
+- Compose services are not published on the guest address. Only Caddy listens on 443.
+- Gitea registration is closed. Zot refuses every push.
+
+## k3s
+
+- Each namespace in `lab_k3s_apps` enforces Pod Security `baseline`.
+- Each gets a NetworkPolicy: ingress only from Traefik and from the same namespace. Staging of one app cannot reach prod of another.
+- CI uses ServiceAccount `lab-ci/lab-ci`, `admin` only in the app namespaces. It cannot create namespaces or touch `kube-system`. The k3s admin file never leaves apps-vm except to the host user.
+
+## Both guests
+
+- SSH by key only (`ssh_pwauth: false`, locked password).
+- `unattended-upgrades` for Debian security updates.
+- Passwordless sudo stays for the Ansible user.
+
+## Public tunnel
+
+`cloudflared` on apps-vm: a systemd unit, token mode. The token comes from the vault and lives in `/etc/lab/tunnel/token`, mode `0600`. Ansible installs the package and the unit. It does not call `hostkit` or the Cloudflare API.
+
+Dashboard routes, set once by hand:
+
+| Hostname | Origin |
+| --- | --- |
+| `housemaster.od.ua` | `http://127.0.0.1:9002` |
+| `notebook.me1a.fyi` | `http://127.0.0.1:9001` |
+| `*.apps.me1a.fyi` | `http://127.0.0.1:80` (Traefik) |
+| `*.staging.apps.me1a.fyi` | `http://127.0.0.1:80` (Traefik) |
+
+- `*.apps.me1a.fyi` does not match `<app>.staging.apps.me1a.fyi`, so both wildcards are required.
+- Cloudflare terminates TLS. Traefik receives HTTP and answers 404 when no Ingress rule matches.
+- Only the customer client and its API belong on the wildcards. Do not add admin, docs, sandbox, dbgate, or any sslip.io name. Delete a dashboard hostname that publishes those roles.
+- Do not put `*.lab.local`, Gitea, the registries, or the k3s API on the tunnel.
+- **Cloudflare Access** covers `*.staging.apps.me1a.fyi` by default. A public staging app is an explicit bypass policy for that one hostname. `/admin` of `housemaster.od.ua` is behind Access too.
+- Compose publishes `127.0.0.1:9002` and `127.0.0.1:9001` for the tunnel, and `192.168.130.20:9002` and `:9001` for Traefik.
+- When both Compose public URLs answer from the guest, delete those two hostnames from the host tunnel. Leave the host `cloudflared` unit running while it serves other names.

@@ -67,6 +67,7 @@ if config and not re.search(r'"ui"\s*:\s*\{\s*"enable"\s*:\s*true', config):
 for needle in (
     "https://index.docker.io",
     "https://ghcr.io",
+    "https://mcr.microsoft.com",
 ):
     if config and needle not in config:
         errors.append(f"config.json missing {needle!r}")

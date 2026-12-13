@@ -112,6 +112,59 @@ for needle in (
 if pull and "imagePullSecrets" in pull:
     errors.append("zot-pull.yaml contains imagePullSecrets")
 
+ci_access = text("ansible/roles/apps/k3s/templates/ci-access.yaml.j2")
+runner_kube = text("ansible/roles/apps/k3s/templates/runner-kubeconfig.j2")
+cnpg = text("ansible/roles/apps/k3s/templates/cnpg-operator.yaml.j2")
+group_vars = text("ansible/group_vars/all.yml")
+
+# CI is admin only inside listed app namespaces, never cluster-admin.
+for needle in (
+    "kind: ServiceAccount",
+    "name: lab-ci",
+    "type: kubernetes.io/service-account-token",
+    "kind: RoleBinding",
+    "for app in lab_k3s_apps",
+    "app ~ '-staging'",
+    "pod-security.kubernetes.io/enforce: baseline",
+):
+    if ci_access and needle not in ci_access:
+        errors.append(f"ci-access.yaml.j2 missing {needle!r}")
+
+if ci_access and re.search(r"(?m)^kind: ClusterRoleBinding", ci_access):
+    errors.append("ci-access.yaml.j2 binds lab-ci cluster-wide")
+
+if ci_access and re.search(r"(?m)^\s*name: cluster-admin", ci_access):
+    errors.append("ci-access.yaml.j2 references cluster-admin")
+
+if runner_kube and "token:" not in runner_kube:
+    errors.append("runner-kubeconfig.j2 does not use the lab-ci token")
+
+for needle in ("client-certificate", "client-key"):
+    if runner_kube and needle in runner_kube:
+        errors.append(f"runner-kubeconfig.j2 contains {needle!r}")
+
+if tasks and "k3s.yaml" in tasks:
+    errors.append("tasks/main.yml reads the k3s admin kubeconfig")
+
+for needle in (
+    "dest: /etc/lab/runner/kubeconfig",
+    "src: runner-kubeconfig.j2",
+    "src: ci-access.yaml.j2",
+    "src: cnpg-operator.yaml.j2",
+    "/var/lib/rancher/k3s/server/manifests/cnpg-operator.yaml",
+    "when: runner_kubeconfig.changed",
+):
+    if tasks and needle not in tasks:
+        errors.append(f"tasks/main.yml missing {needle!r}")
+
+for needle in ("kind: HelmChart", "targetNamespace: cnpg-system", "lab_cnpg_chart_version"):
+    if cnpg and needle not in cnpg:
+        errors.append(f"cnpg-operator.yaml.j2 missing {needle!r}")
+
+for needle in ("lab_k3s_apps:", "lab_cnpg_chart_version:"):
+    if group_vars and needle not in group_vars:
+        errors.append(f"group_vars/all.yml missing {needle!r}")
+
 if play:
     tls_at = play.find("\n    - tls\n")
     k3s_at = play.find("\n    - k3s\n")

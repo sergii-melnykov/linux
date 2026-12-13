@@ -122,6 +122,57 @@
   delay: 2
   changed_when: false
 
+- name: sslip certificate on the host
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ lab_tls_dir }}/sslip-cert.pem"
+  register: sslip_cert
+
+- name: Require the sslip certificate
+  ansible.builtin.assert:
+    that:
+      - sslip_cert.stat.exists
+    fail_msg: "Missing {{ lab_tls_dir }}/sslip-cert.pem. Run playbooks/host/mkcert.yml first."
+
+- name: Copy sslip certificate
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/sslip-cert.pem"
+    dest: /etc/lab/tls/sslip-cert.pem
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Copy sslip private key
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/sslip-key.pem"
+    dest: /etc/lab/tls/sslip-key.pem
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: sslip default certificate
+  ansible.builtin.command:
+    argv:
+      - /bin/bash
+      - -c
+      - >-
+        /usr/local/bin/k3s kubectl -n kube-system create secret tls lab-sslip-tls
+        --cert=/etc/lab/tls/sslip-cert.pem
+        --key=/etc/lab/tls/sslip-key.pem
+        --dry-run=client -o yaml
+        | /usr/local/bin/k3s kubectl apply -f -
+  register: sslip_secret
+  changed_when: sslip_secret.stdout is search('created|configured')
+
+- name: Traefik default certificate
+  ansible.builtin.copy:
+    src: traefik-config.yaml
+    dest: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Apply Zot pull smoke
   ansible.builtin.command:
     argv:
@@ -141,23 +192,72 @@
       - pod/zot-pull
       - --timeout=180s
 
-- name: Read the apps-vm kubeconfig
-  ansible.builtin.slurp:
-    src: /etc/rancher/k3s/k3s.yaml
-  register: apps_kubeconfig
+- name: CloudNativePG operator
+  ansible.builtin.template:
+    src: cnpg-operator.yaml.j2
+    dest: /var/lib/rancher/k3s/server/manifests/cnpg-operator.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: CI access manifest
+  ansible.builtin.template:
+    src: ci-access.yaml.j2
+    dest: /etc/rancher/k3s/ci-access.yaml
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply CI access
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - apply
+      - -f
+      - /etc/rancher/k3s/ci-access.yaml
+  register: ci_access_apply
+  changed_when: ci_access_apply.stdout is search('created|configured')
+
+- name: Read the CI ServiceAccount token
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - --namespace
+      - lab-ci
+      - get
+      - secret
+      - lab-ci-token
+      - -o
+      - jsonpath={.data.token}
+  register: ci_token
+  until: ci_token.rc == 0 and (ci_token.stdout | length) > 0
+  retries: 30
+  delay: 2
+  changed_when: false
   no_log: true
 
+- name: Read the cluster CA
+  ansible.builtin.slurp:
+    src: /var/lib/rancher/k3s/server/tls/server-ca.crt
+  register: apps_server_ca
+
+# Job containers run as a non-root user and read this file through a bind
+# mount, so it stays world-readable on infra-vm. It holds only the lab-ci token.
 - name: Install the runner kubeconfig on infra-vm
   delegate_to: infra-vm
-  ansible.builtin.copy:
+  ansible.builtin.template:
+    src: runner-kubeconfig.j2
     dest: /etc/lab/runner/kubeconfig
     owner: root
     group: root
     mode: "0644"
-    content: "{{ apps_kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://192.168.130.20:6443') | replace('https://localhost:6443', 'https://192.168.130.20:6443') }}"
+  register: runner_kubeconfig
   no_log: true
 
-- name: Restart Act Runner with the apps-vm kubeconfig
+# The file is bind-mounted by path; a new inode is visible only after recreate.
+- name: Recreate Act Runner after a kubeconfig change
   delegate_to: infra-vm
   ansible.builtin.command:
     argv:
@@ -167,5 +267,4 @@
       - up
       - -d
       - --force-recreate
-  register: runner_refresh
-  changed_when: (runner_refresh.stdout ~ runner_refresh.stderr) is search('(Started|Created|Recreated|Creating)')
+  when: runner_kubeconfig.changed

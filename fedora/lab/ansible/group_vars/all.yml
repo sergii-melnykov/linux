@@ -6,3 +6,9 @@ lab_r2_bucket: lab-backup
 lab_r2_prefix: lab
 lab_backup_expire_days: 30
 lab_backup_abort_multipart_days: 7
+# k3s apps that CI may deploy. Each name gets namespaces <app> and <app>-staging,
+# Pod Security baseline, and RoleBindings for ServiceAccount lab-ci/lab-ci.
+# Removing a name does not delete its namespaces.
+lab_k3s_apps:
+  - parsing-platform
+lab_cnpg_chart_version: 0.29.1

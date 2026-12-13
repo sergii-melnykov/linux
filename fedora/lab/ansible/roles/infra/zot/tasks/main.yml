@@ -14,6 +14,7 @@
     owner: root
     group: root
     mode: "0644"
+  notify: Restart Zot
 
 - name: Zot compose file
   ansible.builtin.copy:

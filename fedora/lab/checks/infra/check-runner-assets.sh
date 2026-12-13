@@ -104,17 +104,19 @@ if gitea_compose and "GITEA_RUNNER_REGISTRATION_TOKEN" in gitea_compose:
     errors.append("gitea compose.yml sets GITEA_RUNNER_REGISTRATION_TOKEN")
 
 for needle in (
-    "src: /etc/rancher/k3s/k3s.yaml",
-    "delegate_to: apps-vm",
-    "become: true",
     "no_log: true",
-    "https://127.0.0.1:6443",
-    "https://192.168.130.20:6443",
     "dest: /etc/lab/runner/kubeconfig",
     'mode: "0644"',
+    "client-key-data",
+    "--force-recreate",
 ):
     if tasks and needle not in tasks:
         errors.append(f"tasks/main.yml missing {needle!r}")
+
+# CI gets the lab-ci ServiceAccount kubeconfig from the apps play, never k3s admin.
+for needle in ("k3s.yaml", "delegate_to: apps-vm"):
+    if tasks and needle in tasks:
+        errors.append(f"tasks/main.yml contains {needle!r}")
 
 if tasks:
     kube_at = tasks.find("dest: /etc/lab/runner/kubeconfig")

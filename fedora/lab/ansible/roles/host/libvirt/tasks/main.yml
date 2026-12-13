@@ -252,6 +252,31 @@
     dest: /usr/local/sbin/lab-allow-forward.sh
     mode: "0755"
 
+- name: libvirt hooks directory
+  ansible.builtin.file:
+    path: /etc/libvirt/hooks
+    state: directory
+    mode: "0755"
+
+- name: libvirt network hook (re-apply lab forwarding)
+  ansible.builtin.copy:
+    src: libvirt-network-hook.sh
+    dest: /etc/libvirt/hooks/network
+    mode: "0755"
+
+- name: firewalld policy docker to libvirt (devcontainers reach the lab VMs)
+  ansible.builtin.shell: |
+    set -e
+    if firewall-cmd --permanent --get-policies | tr ' ' '\n' | grep -qx docker-to-lab; then exit 0; fi
+    firewall-cmd --permanent --new-policy=docker-to-lab
+    firewall-cmd --permanent --policy=docker-to-lab --add-ingress-zone=docker
+    firewall-cmd --permanent --policy=docker-to-lab --add-egress-zone=libvirt
+    firewall-cmd --permanent --policy=docker-to-lab --set-target=ACCEPT
+    firewall-cmd --reload
+    echo changed
+  register: docker_to_lab
+  changed_when: "'changed' in docker_to_lab.stdout"
+
 - name: restorecon binary
   ansible.builtin.stat:
     path: /usr/sbin/restorecon
@@ -315,10 +340,10 @@
     label: "{{ item.name }}"
   when: item.name not in (defined_domains.list_vms | default([]))
 
-- name: Autostart infra-vm only
+- name: Autostart both guests
   community.libvirt.virt:
     name: "{{ item.name }}"
-    autostart: "{{ item.name == 'infra-vm' }}"
+    autostart: true
   loop: "{{ lab_guests }}"
   loop_control:
     label: "{{ item.name }}"

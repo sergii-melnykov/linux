@@ -7,6 +7,9 @@
     lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
     lab_cert: "{{ lab_tls_dir }}/cert.pem"
     lab_key: "{{ lab_tls_dir }}/key.pem"
+    lab_sslip_cert: "{{ lab_tls_dir }}/sslip-cert.pem"
+    lab_sslip_key: "{{ lab_tls_dir }}/sslip-key.pem"
+    lab_sslip_name: "*.192.168.130.20.sslip.io"
   tasks:
     - name: TLS directory
       ansible.builtin.file:
@@ -52,9 +55,42 @@
         or 'DNS:nadom.lab.local' not in (cert_sans.stdout | default(''))
         or 'DNS:notebook.lab.local' not in (cert_sans.stdout | default(''))
 
+    - name: Read sslip certificate SANs
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "{{ lab_sslip_cert }}"
+          - -noout
+          - -ext
+          - subjectAltName
+      register: sslip_sans
+      changed_when: false
+      failed_when: false
+
+    - name: Issue sslip certificate
+      ansible.builtin.command:
+        argv:
+          - mkcert
+          - -cert-file
+          - "{{ lab_sslip_cert }}"
+          - -key-file
+          - "{{ lab_sslip_key }}"
+          - "{{ lab_sslip_name }}"
+      become: false
+      when: >-
+        sslip_sans.rc != 0
+        or 'DNS:*.192.168.130.20.sslip.io' not in (sslip_sans.stdout | default(''))
+
     - name: Private key mode
       ansible.builtin.file:
         path: "{{ lab_key }}"
+        mode: "0600"
+
+    - name: sslip private key mode
+      ansible.builtin.file:
+        path: "{{ lab_sslip_key }}"
         mode: "0600"
 
     - name: Locate mkcert CAROOT

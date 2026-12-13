@@ -1,3 +1,19 @@
 {
-  "registry-mirrors": ["https://zot.lab.local"]
+  "registry-mirrors": ["https://zot.lab.local"],
+  "builder": {
+    "gc": {
+      "enabled": true,
+      "defaultKeepStorage": "20GB",
+      "policy": [
+        {
+          "reservedSpace": "15GB",
+          "keepDuration": "168h",
+          "filter": ["type=exec.cachemount"]
+        },
+        { "reservedSpace": "20GB", "keepDuration": "1440h" },
+        { "reservedSpace": "20GB" },
+        { "reservedSpace": "20GB", "all": true }
+      ]
+    }
+  }
 }
