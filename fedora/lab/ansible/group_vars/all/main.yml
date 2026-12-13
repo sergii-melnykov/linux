@@ -12,3 +12,8 @@ lab_backup_abort_multipart_days: 7
 lab_k3s_apps:
   - parsing-platform
 lab_cnpg_chart_version: 0.29.1
+# Values from the ansible-vault file group_vars/all/vault.yml.
+lab_tunnel_token: "{{ vault_tunnel_token }}"
+lab_r2_account_id: "{{ vault_r2_account_id }}"
+lab_r2_access_key_id: "{{ vault_r2_access_key_id }}"
+lab_r2_secret_access_key: "{{ vault_r2_secret_access_key }}"

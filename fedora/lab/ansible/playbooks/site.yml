@@ -12,6 +12,20 @@
         name: libvirt
         tasks_from: preflight
 
+    - name: Vault values are filled
+      ansible.builtin.assert:
+        that:
+          - lookup('vars', item, default='') | string | length > 0
+          - lookup('vars', item, default='') != 'CHANGE_ME'
+        fail_msg: "{{ item }} is missing or still CHANGE_ME in group_vars/all/vault.yml"
+        quiet: true
+      loop:
+        - vault_tunnel_token
+        - vault_r2_account_id
+        - vault_r2_access_key_id
+        - vault_r2_secret_access_key
+      no_log: true
+
     - name: Read melnykov before the run
       ansible.builtin.command:
         argv:

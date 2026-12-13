@@ -50,28 +50,8 @@
     path: /etc/lab/nadom.env
   register: nadom_env
 
-- name: Host nadom env cache
-  delegate_to: localhost
-  become: false
-  ansible.builtin.stat:
-    path: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/nadom.env"
-  register: host_nadom_env
-
-- name: Restore nadom env from the host cache
-  ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/nadom.env"
-    dest: /etc/lab/nadom.env
-    owner: root
-    group: deploy
-    mode: "0660"
-  when:
-    - not nadom_env.stat.exists
-    - host_nadom_env.stat.exists
-
 - name: Generate nadom env file
-  when:
-    - not nadom_env.stat.exists
-    - not host_nadom_env.stat.exists
+  when: not nadom_env.stat.exists
   ansible.builtin.command:
     argv:
       - python3
@@ -104,28 +84,8 @@
     path: /etc/lab/notebook.env
   register: notebook_env
 
-- name: Host notebook env cache
-  delegate_to: localhost
-  become: false
-  ansible.builtin.stat:
-    path: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/notebook.env"
-  register: host_notebook_env
-
-- name: Restore notebook env from the host cache
-  ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/notebook.env"
-    dest: /etc/lab/notebook.env
-    owner: root
-    group: deploy
-    mode: "0660"
-  when:
-    - not notebook_env.stat.exists
-    - host_notebook_env.stat.exists
-
 - name: Generate notebook env file
-  when:
-    - not notebook_env.stat.exists
-    - not host_notebook_env.stat.exists
+  when: not notebook_env.stat.exists
   ansible.builtin.command:
     argv:
       - python3
@@ -302,3 +262,58 @@
 
 - name: Apply Docker restart before the guest pulls images
   ansible.builtin.meta: flush_handlers
+
+- name: Which Compose projects have their images
+  ansible.builtin.include_tasks: images.yml
+
+- name: Log Docker in to Gitea Packages as the CI user
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import os, subprocess
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_REG_ENV"].splitlines()
+            if "=" in line
+        )
+        subprocess.run(
+            ["docker", "login", "git.lab.local", "--username", vals["GITEA_CI_USER"], "--password-stdin"],
+            input=vals["GITEA_CI_TOKEN"],
+            text=True,
+            check=True,
+        )
+  environment:
+    LAB_REG_ENV: "{{ gitea_ci_env.content | b64decode }}"
+  no_log: true
+  changed_when: false
+
+- name: Drop a Zot admin login left by older runs (Zot allows anonymous pull)
+  ansible.builtin.command:
+    argv: [docker, logout, zot.lab.local]
+  changed_when: false
+  failed_when: false
+
+- name: Start Compose projects whose images exist
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - --env-file
+      - /etc/lab/{{ item.key }}.env
+      - -f
+      - /etc/lab/{{ item.key }}/compose.yml
+      - up
+      - -d
+  loop: "{{ lab_compose_state | dict2items | selectattr('value.deployed') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+
+- name: Compose projects that stay down
+  ansible.builtin.debug:
+    msg: "{{ item.key }} not deployed: APP_TAG={{ item.value.tag or 'unset' }}, missing {{ item.value.missing | join(', ') }}"
+  loop: "{{ lab_compose_state | dict2items | rejectattr('value.deployed') | list }}"
+  loop_control:
+    label: "{{ item.key }}"

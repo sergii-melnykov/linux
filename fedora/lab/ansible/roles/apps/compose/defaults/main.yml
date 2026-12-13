@@ -1,0 +1,7 @@
+---
+# Compose projects on apps-vm and their images in Gitea Packages (git.lab.local/lab/<image>:<APP_TAG>).
+lab_compose_projects:
+  nadom:
+    images: [nadom-php, nadom-nginx]
+  notebook:
+    images: [notebook-next, notebook-api]

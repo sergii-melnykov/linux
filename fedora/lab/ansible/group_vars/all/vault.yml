@@ -1,0 +1,8 @@
+---
+# Encrypt before the first run: ansible-vault encrypt group_vars/all/vault.yml
+# Edit later with: ansible-vault edit group_vars/all/vault.yml
+# site.yml fails at its first play while a value is CHANGE_ME.
+vault_tunnel_token: CHANGE_ME
+vault_r2_account_id: CHANGE_ME
+vault_r2_access_key_id: CHANGE_ME
+vault_r2_secret_access_key: CHANGE_ME

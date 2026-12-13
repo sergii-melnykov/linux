@@ -18,66 +18,14 @@
     group: root
     mode: "0755"
 
-- name: Rclone config state
-  ansible.builtin.stat:
-    path: /etc/lab/backup/rclone.conf
-  register: rclone_conf
-
-- name: Host rclone config is filled
-  delegate_to: localhost
-  become: false
-  ansible.builtin.command:
-    argv:
-      - python3
-      - -c
-      - |
-        import pathlib, sys
-        path = pathlib.Path(sys.argv[1])
-        if not path.is_file():
-            raise SystemExit(1)
-        text = path.read_text()
-        if (
-            path.stat().st_size == 0
-            or "[r2]" not in text
-            or "access_key_id = ACCESS_KEY" in text
-            or "secret_access_key = SECRET_ACCESS_KEY" in text
-            or "ACCOUNT_ID.r2.cloudflarestorage.com" in text
-        ):
-            raise SystemExit(2)
-        raise SystemExit(0)
-      - "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/rclone-infra.conf"
-  register: host_rclone_filled
-  changed_when: false
-  failed_when: false
-
-- name: Install rclone config from the host cache
-  ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/.local/share/lab/rebuild-secrets/rclone-infra.conf"
+- name: Rclone config from the vault
+  ansible.builtin.template:
+    src: rclone.conf.j2
     dest: /etc/lab/backup/rclone.conf
     owner: root
     group: root
     mode: "0600"
-  when:
-    - (not rclone_conf.stat.exists) or (rclone_conf.stat.size | int == 0)
-    - host_rclone_filled.rc == 0
-
-- name: Rclone config state after seed
-  ansible.builtin.stat:
-    path: /etc/lab/backup/rclone.conf
-  register: rclone_conf
-
-- name: Rclone config must already be on the guest
-  ansible.builtin.debug:
-    msg: "Put /etc/lab/backup/rclone.conf on this guest (mode 0600) from rclone.conf.example. Do not commit the filled file. Backup timer is installed; lifecycle was not applied."
-  when: not rclone_conf.stat.exists or (rclone_conf.stat.size | int) == 0
-
-- name: Rclone config mode
-  ansible.builtin.file:
-    path: /etc/lab/backup/rclone.conf
-    owner: root
-    group: root
-    mode: "0600"
-  when: rclone_conf.stat.exists and (rclone_conf.stat.size | int) > 0
+  no_log: true
 
 - name: Backup staging parent
   ansible.builtin.file:
@@ -130,8 +78,6 @@
 - name: Apply R2 lifecycle rule
   when:
     - lab_backup_role == 'infra'
-    - rclone_conf.stat.exists
-    - (rclone_conf.stat.size | int) > 0
   ansible.builtin.command:
     argv:
       - python3
