@@ -1,0 +1,31 @@
+---
+# The acceptance seam. Last play of site.yml. Checks behavior visible from the host.
+- name: melnykov is unchanged
+  hosts: hypervisor
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read melnykov after the run
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../roles/host/libvirt/files/domain-snapshot.py"
+          - melnykov
+      register: melnykov_after_raw
+      changed_when: false
+
+    - name: No snapshot from the start of site.yml
+      ansible.builtin.debug:
+        msg: verify.yml ran without site.yml, so there is no melnykov snapshot to compare.
+      when: lab_melnykov_before is not defined
+
+    - name: melnykov has the same state and XML as before the run
+      ansible.builtin.assert:
+        that:
+          - not lab_melnykov_before.defined or melnykov_after == lab_melnykov_before
+        fail_msg: domain melnykov changed during the run
+        quiet: true
+      vars:
+        melnykov_after: "{{ melnykov_after_raw.stdout | from_json }}"
+      when: lab_melnykov_before is defined

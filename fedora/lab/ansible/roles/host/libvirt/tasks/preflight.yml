@@ -1,0 +1,22 @@
+---
+# Runs before any libvirt change. Fails when guests.tsv names a domain
+# other than the two lab guests, so a typo cannot define, start, or stop
+# an unrelated domain such as melnykov.
+- name: Read the guest table for preflight
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/read-assets.py"
+      - "{{ role_path }}/files"
+  register: lab_preflight_assets
+  changed_when: false
+
+- name: Refuse a guest table with names other than infra-vm and apps-vm
+  ansible.builtin.assert:
+    that:
+      - lab_preflight_names | sort == ['apps-vm', 'infra-vm']
+    fail_msg: >-
+      guests.tsv must list exactly infra-vm and apps-vm, got {{ lab_preflight_names }}
+    quiet: true
+  vars:
+    lab_preflight_names: "{{ (lab_preflight_assets.stdout | from_json).guests | map(attribute='name') | list }}"

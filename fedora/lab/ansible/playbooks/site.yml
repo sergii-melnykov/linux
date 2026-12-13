@@ -1,0 +1,44 @@
+---
+# The single run: ansible-playbook playbooks/site.yml -K --ask-vault-pass
+# down.yml and cutover.yml are never imported here.
+- name: Preflight on the Fedora host
+  hosts: hypervisor
+  connection: local
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Guest table names only the lab guests
+      ansible.builtin.include_role:
+        name: libvirt
+        tasks_from: preflight
+
+    - name: Read melnykov before the run
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../roles/host/libvirt/files/domain-snapshot.py"
+          - melnykov
+      register: melnykov_before_raw
+      changed_when: false
+
+    - name: Keep the melnykov snapshot for verify
+      ansible.builtin.set_fact:
+        lab_melnykov_before: "{{ melnykov_before_raw.stdout | from_json }}"
+
+- name: Lab network, image, and guests
+  ansible.builtin.import_playbook: host/libvirt.yml
+
+- name: Start the guests
+  ansible.builtin.import_playbook: host/up.yml
+
+- name: Names and certificates on the host
+  ansible.builtin.import_playbook: host/mkcert.yml
+
+- name: infra-vm
+  ansible.builtin.import_playbook: infra/main.yml
+
+- name: apps-vm
+  ansible.builtin.import_playbook: apps/main.yml
+
+- name: Acceptance
+  ansible.builtin.import_playbook: verify.yml

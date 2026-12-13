@@ -100,7 +100,7 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 8 | `lab/verify.sh` | done, replaced by phase 16 |
 | 9 | `cloudflared` on apps-vm in token mode | done; dashboard move is manual |
 | 10 | `host/cutover.yml`: stop host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, `notebook.service`; mark `27_k3s.sh`, `28_registry.sh`, and the hostkit home-cluster path deprecated in the README. Run by hand, after phase 9 serves both public names. Not part of `site.yml`. | open |
-| 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | open |
+| 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | done |
 | 12 | `ansible-vault` file for the tunnel token and R2 keys. Remove every read of `~/.local/share/lab/rebuild-secrets`, including the env caches and `app-images.tar`. Compose projects start only when their images exist. | open |
 | 13 | Backup only on apps-vm: `pg_dump` of notebook, `mariadb-dump` of nadom, tar of volume `nadom-image`. Remove the role from infra-vm, the k3s artifacts, `awscli`, and the lifecycle task. | open |
 | 14 | Host firewall: lab cannot reach the home LAN or the host. apps-vm nftables. Caddy refuses apps-vm on npm and cargo. | open |

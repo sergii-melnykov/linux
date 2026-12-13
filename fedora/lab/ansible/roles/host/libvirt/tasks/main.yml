@@ -1,4 +1,7 @@
 ---
+- name: Preflight on the guest table
+  ansible.builtin.include_tasks: preflight.yml
+
 - name: Lab asset directory
   ansible.builtin.set_fact:
     lab_files: "{{ role_path }}/files"
@@ -196,11 +199,11 @@
     command: list_vms
   register: defined_domains
 
-- name: XML of defined domains
+- name: XML of defined lab guests
   community.libvirt.virt:
     name: "{{ item }}"
     command: get_xml
-  loop: "{{ defined_domains.list_vms | default([]) }}"
+  loop: "{{ lab_guests | map(attribute='name') | intersect(defined_domains.list_vms | default([])) }}"
   register: domain_xml
   when: network_class.stdout == "structural"
 
