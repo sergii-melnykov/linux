@@ -1,0 +1,53 @@
+---
+# Own unit, not Debian's nftables.service: its stop runs "nft flush ruleset",
+# which would remove the k3s and Docker tables too.
+- name: nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Lab uplink interface
+  ansible.builtin.set_fact:
+    lab_uplink: "{{ ansible_default_ipv4.interface }}"
+
+- name: Require the uplink to carry the lab address
+  ansible.builtin.assert:
+    that:
+      - ansible_default_ipv4.address == '192.168.130.20'
+    fail_msg: "default route is not on the lab network: {{ ansible_default_ipv4 }}"
+    quiet: true
+
+- name: Firewall directory
+  ansible.builtin.file:
+    path: /etc/lab/firewall
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Firewall rules
+  ansible.builtin.template:
+    src: lab-guest.nft.j2
+    dest: /etc/lab/firewall/lab-guest.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload lab firewall
+
+- name: Firewall unit
+  ansible.builtin.copy:
+    src: lab-firewall.service
+    dest: /etc/systemd/system/lab-firewall.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable the lab firewall
+  ansible.builtin.systemd:
+    name: lab-firewall
+    daemon_reload: true
+    enabled: true
+    state: started

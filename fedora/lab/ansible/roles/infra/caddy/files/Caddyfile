@@ -5,11 +5,17 @@ git.lab.local {
 
 npm.lab.local {
 	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
+	# apps-vm runs public apps and needs only git and zot.
+	@apps_vm remote_ip 192.168.130.20
+	respond @apps_vm "forbidden" 403
 	reverse_proxy verdaccio:4873
 }
 
 cargo.lab.local {
 	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
+	# apps-vm runs public apps and needs only git and zot.
+	@apps_vm remote_ip 192.168.130.20
+	respond @apps_vm "forbidden" 403
 	reverse_proxy kellnr:8000
 }
 

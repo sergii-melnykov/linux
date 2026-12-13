@@ -17,6 +17,7 @@
         state: started
   roles:
     - tls
+    - firewall
     - k3s
     - compose
     - backup

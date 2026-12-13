@@ -1,0 +1,41 @@
+#!/usr/sbin/nft -f
+# apps-vm firewall (spec/network-security.md, apps-vm firewall). Managed by Ansible.
+# Only this table is replaced: k3s, kube-router, and Docker keep their own tables.
+# A drop in any hook is final, so their accepts cannot reopen what is closed here.
+define UPLINK = "{{ lab_uplink }}"
+define HOST = 192.168.130.1
+define INFRA = 192.168.130.10
+define PRIVATE = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
+
+table inet lab_guest
+delete table inet lab_guest
+table inet lab_guest {
+  # Traffic to apps-vm itself from the lab network.
+  chain input {
+    type filter hook input priority filter - 5; policy accept;
+    iifname $UPLINK ct state established,related accept
+    iifname $UPLINK meta l4proto { icmp, ipv6-icmp } accept
+    iifname $UPLINK udp dport 68 accept
+    iifname $UPLINK tcp dport 22 ip saddr { $HOST, $INFRA } accept
+    iifname $UPLINK tcp dport 6443 ip saddr { $HOST, $INFRA } accept
+    iifname $UPLINK tcp dport { 80, 443 } ip saddr $HOST accept
+    iifname $UPLINK drop
+  }
+
+  # Published ports (Traefik through ServiceLB, Compose 9001/9002) are DNAT and
+  # arrive here, as does all Pod and container traffic.
+  chain forward {
+    type filter hook forward priority filter - 5; policy accept;
+    ct state established,related accept
+
+    # Inbound from the lab network: only the host, only Traefik.
+    iifname $UPLINK ct status dnat ct original proto-dst { 80, 443 } ip saddr $HOST accept
+    iifname $UPLINK drop
+
+    # Outbound from Pods and containers.
+    oifname $UPLINK ip daddr $INFRA tcp dport 443 accept
+    oifname $UPLINK ip daddr $HOST meta l4proto { tcp, udp } th dport 53 accept
+    oifname $UPLINK ip daddr $PRIVATE drop
+    oifname $UPLINK meta nfproto ipv6 drop
+  }
+}

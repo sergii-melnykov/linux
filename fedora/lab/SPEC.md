@@ -103,7 +103,7 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | done |
 | 12 | `ansible-vault` file for the tunnel token and R2 keys. Remove every read of `~/.local/share/lab/rebuild-secrets`, including the env caches and `app-images.tar`. Compose projects start only when their images exist. | done |
 | 13 | Backup only on apps-vm: `pg_dump` of notebook, `mariadb-dump` of nadom, tar of volume `nadom-image`. Remove the role from infra-vm, the k3s artifacts, `awscli`, and the lifecycle task. | done |
-| 14 | Host firewall: lab cannot reach the home LAN or the host. apps-vm nftables. Caddy refuses apps-vm on npm and cargo. | open |
+| 14 | Host firewall: lab cannot reach the home LAN or the host. apps-vm nftables. Caddy refuses apps-vm on npm and cargo. | done |
 | 15 | NetworkPolicy per app namespace. `unattended-upgrades` on both guests. | open |
 | 16 | `playbooks/verify.yml` replaces `verify.sh`. Delete `checks/*.sh`. `ansible.posix.firewalld` replaces the `firewall-cmd` shell task. | open |
 | 17 | README: one command, vault, the new backup scope. | open |

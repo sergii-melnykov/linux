@@ -34,4 +34,27 @@ if nft list chain ip libvirt_network guest_input >/dev/null 2>&1; then
       iifname docker0 oifname "${BRIDGE}" ip daddr "${LAB_NET}" accept
   fi
 fi
-echo "forwarding allowed for ${BRIDGE}"
+# Lab isolation (spec/network-security.md, host firewall). A drop in any nftables
+# hook is final, so these limits hold no matter what k3s, firewalld, or libvirt
+# accept. The table is replaced in one transaction, so a second run changes nothing.
+nft -f - <<NFT
+table inet lab_guard
+delete table inet lab_guard
+table inet lab_guard {
+  chain input {
+    type filter hook input priority filter - 5; policy accept;
+    iifname "${BRIDGE}" ct state established,related accept
+    iifname "${BRIDGE}" udp dport { 53, 67 } accept
+    iifname "${BRIDGE}" tcp dport 53 accept
+    iifname "${BRIDGE}" drop
+  }
+  chain forward {
+    type filter hook forward priority filter - 5; policy accept;
+    iifname "${BRIDGE}" ct state established,related accept
+    iifname "${BRIDGE}" ip daddr ${LAB_NET} accept
+    iifname "${BRIDGE}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
+    iifname "${BRIDGE}" meta nfproto ipv6 drop
+  }
+}
+NFT
+echo "forwarding allowed for ${BRIDGE}, home LAN and host closed"

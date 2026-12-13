@@ -8,9 +8,6 @@ Found by reading the code on 2026-12-13. Nothing here was checked on running gue
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 9 | `allow-forward.sh` accepts every packet from `virbr-lab`. | Home LAN and the host are closed to the lab ([network-security.md](network-security.md#host-firewall)) | 14 |
-| 10 | apps-vm has no firewall. | nftables by the port table ([network-security.md](network-security.md#apps-vm-firewall)) | 14 |
-| 11 | Caddy serves `npm.lab.local` and `cargo.lab.local` to any source. | Refuse `192.168.130.20` | 14 |
 | 12 | App namespaces have no NetworkPolicy. | Ingress only from Traefik and the same namespace | 15 |
 | 13 | `unattended-upgrades` is not installed on the guests. | Installed on both | 15 |
 | 14 | Acceptance is `lab/verify.sh`. It checks R2 for infra and apps, and has no `melnykov`, isolation, or `not deployed` case. | `playbooks/verify.yml` ([../SPEC.md](../SPEC.md#acceptance)) | 16 |
