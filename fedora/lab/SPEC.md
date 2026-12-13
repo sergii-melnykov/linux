@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: two KVM guests on the
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–9 are in the tree. Revision 2 (this text) adds phases 11–17 and changes the backup scope. Phase 10 (host cutover) is not done.
+Status: phases 1–9 and 11–17 are in the tree; nothing from 11–17 was checked on running guests yet. Phase 10 (host cutover) is not done.
 
 ## Problem
 
@@ -106,4 +106,4 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 14 | Host firewall: lab cannot reach the home LAN or the host. apps-vm nftables. Caddy refuses apps-vm on npm and cargo. | done |
 | 15 | NetworkPolicy per app namespace. `unattended-upgrades` on both guests. | done |
 | 16 | `playbooks/verify.yml` replaces `verify.sh`. Delete `checks/*.sh`. `ansible.posix.firewalld` replaces the `firewall-cmd` shell task. | done |
-| 17 | README: one command, vault, the new backup scope. | open |
+| 17 | README: one command, vault, the new backup scope. | done |
