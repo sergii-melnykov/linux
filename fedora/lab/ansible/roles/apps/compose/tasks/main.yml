@@ -25,11 +25,18 @@
     shell: /bin/bash
     create_home: true
 
+- name: Deploy public key from infra-vm
+  delegate_to: infra-vm
+  become: true
+  ansible.builtin.slurp:
+    src: /etc/lab/hostaccess/deploy.pub
+  register: deploy_pub
+
 - name: Deploy SSH key
   ansible.builtin.authorized_key:
     user: deploy
     state: present
-    key: "{{ lookup('file', lookup('env', 'HOME') + '/.local/share/lab/deploy.pub') }}"
+    key: "{{ deploy_pub.content | b64decode }}"
 
 - name: Compose directories
   ansible.builtin.file:
@@ -63,7 +70,8 @@
         root = secrets.token_hex(24)
         lines = [
             "APP_TAG=pending",
-            "SITE_URL=https://nadom.lab.local/",
+            "SITE_URL=https://housemaster.od.ua/",
+            "SITE_URL_ALIASES=https://nadom.lab.local/",
             "OLD_SITE_URL=https://housemaster.od.ua/",
             "DB_DATABASE=opencart",
             "DB_USERNAME=opencart",
