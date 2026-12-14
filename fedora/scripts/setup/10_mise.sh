@@ -72,6 +72,6 @@ else
     install_mise_for_user "root" "${HOME}"
 fi
 
-echo "✅ mise installed with global tools (node, pnpm, yarn, python, ctlptl, kubectl, helm, helmfile, minikube). Tilt and repo pins come from each repo's mise.toml."
+echo "✅ mise installed with global tools (node, pnpm, yarn, python, ctlptl, kubectl, helm, minikube). Tilt and repo pins come from each repo's mise.toml."
 echo "💡 Shared Minikube: mise run cluster:ensure  |  mise run cluster:status"
 echo "💡 Open a new shell or: source ~/.bashrc"

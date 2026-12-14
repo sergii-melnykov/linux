@@ -18,7 +18,7 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 ### Containerization & Orchestration
 
 - **Docker Engine** - Container runtime with Docker Compose plugin
-- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Python**, and the shared Minikube / deploy toolchain: **ctlptl**, pinned **kubectl** / **Helm** (+ **helm-diff** plugin) / **helmfile** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
+- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Python**, and the shared Minikube toolchain: **ctlptl**, pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
 - **mkcert** - Local TLS CA for the lab (`playbooks/host/mkcert.yml`) and Minikube dev TLS (`26_mkcert.sh`)
 - **jq / yq** - JSON/YAML CLI tools for inspecting deploy artifacts and values files
 
@@ -104,7 +104,7 @@ cd linux/fedora
 sudo bash scripts/update-k8s-toolchain.sh
 ```
 
-kubectl / Helm / Minikube / helmfile versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
+kubectl / Helm / Minikube versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
 
 ---
 
@@ -119,7 +119,7 @@ The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired 
 5. **06_vscode.sh** - Code editor
 6. **07_ssh.sh** - SSH setup
 7. **09_chrome.sh** - Web browser
-8. **10_mise.sh** - mise + Node LTS / pnpm / yarn / Python and global K8s / Helmfile tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
+8. **10_mise.sh** - mise + Node LTS / pnpm / yarn / Python and global K8s tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
 9. **12_docker.sh** - Container runtime
 10. **15_gnome_extensions.sh** - Desktop extensions
 11. **16_viber.sh** - Messaging app
@@ -200,7 +200,6 @@ yarn --version
 python --version
 kubectl version --client
 helm version
-helmfile version
 tilt version
 ctlptl version
 minikube version
