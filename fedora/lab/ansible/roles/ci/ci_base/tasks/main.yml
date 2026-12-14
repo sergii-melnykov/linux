@@ -72,6 +72,14 @@
     group: root
     mode: "0644"
 
+# The Debian cloud image has gpgv (apt) but no gpg.
+- name: gpg for the key fingerprint check
+  ansible.builtin.apt:
+    name: gnupg
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
 - name: Read the Docker apt key fingerprint
   ansible.builtin.command:
     argv: [gpg, --show-keys, --with-colons, /etc/apt/keyrings/docker.asc]
