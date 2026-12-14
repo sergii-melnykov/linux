@@ -97,7 +97,7 @@
   become: true
   gather_facts: false
   vars:
-    lab_home_gateway: "{{ hostvars['localhost'].ansible_default_ipv4.gateway | default('') }}"
+    lab_home_gateway: "{{ hostvars['localhost'].ansible_facts.default_ipv4.gateway | default('') }}"
   tasks:
     - name: Node status
       ansible.builtin.command:
@@ -243,10 +243,62 @@
       changed_when: false
       failed_when: false
 
+    - name: CI ServiceAccounts of each app
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - --namespace
+          - "{{ item.0 ~ item.1.suffix }}"
+          - get
+          - serviceaccount
+          - "{{ item.1.sa }}"
+          - -o
+          - name
+      loop: "{{ lab_k3s_apps | product([{'suffix': '-staging', 'sa': 'ci-staging'}, {'suffix': '', 'sa': 'ci-prod'}]) | list }}"
+      loop_control:
+        label: "{{ item.0 ~ item.1.suffix }}/{{ item.1.sa }}"
+      register: ci_accounts
+      changed_when: false
+      failed_when: false
+
+    # Impersonation tests the RBAC the token carries without reading the token.
+    # The staging namespace is the control: there ci-staging must be allowed.
+    - name: Can ci-staging read secrets in staging and in prod
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - auth
+          - can-i
+          - get
+          - secrets
+          - --namespace
+          - "{{ item.0 ~ item.1 }}"
+          - --as
+          - system:serviceaccount:{{ item.0 }}-staging:ci-staging
+      loop: "{{ lab_k3s_apps | product(['-staging', '']) | list }}"
+      loop_control:
+        label: "{{ item.0 ~ item.1 }}"
+      register: ci_staging_can
+      changed_when: false
+      failed_when: false
+
     - name: apps-vm failures
       ansible.builtin.set_fact:
         apps_failures: >-
           {%- set out = [] -%}
+          {%- for r in ci_accounts.results -%}
+          {%-   if r.rc != 0 -%}
+          {%-     set _ = out.append('no ServiceAccount ' ~ r.item.0 ~ r.item.1.suffix ~ '/' ~ r.item.1.sa ~ ': ' ~ r.stderr) -%}
+          {%-   endif -%}
+          {%- endfor -%}
+          {%- for r in ci_staging_can.results -%}
+          {%-   set want = 'yes' if r.item.1 == '-staging' else 'no' -%}
+          {%-   if r.stdout | trim != want -%}
+          {%-     set _ = out.append('ci-staging get secrets in ' ~ r.item.0 ~ r.item.1 ~ ': ' ~ (r.stdout or r.stderr) ~ ', want ' ~ want) -%}
+          {%-   endif -%}
+          {%- endfor -%}
           {%- if nodes_raw.rc != 0 -%}
           {%-   set _ = out.append('kubectl get nodes failed: ' ~ nodes_raw.stderr) -%}
           {%- else -%}
@@ -293,4 +345,121 @@
       ansible.builtin.assert:
         that: apps_failures | length == 0
         fail_msg: "{{ apps_failures }}"
-        success_msg: node, Compose, backup, and isolation ok
+        success_msg: node, Compose, backup, CI accounts, and isolation ok
+
+- name: ci-vm view of the lab
+  hosts: ci
+  become: true
+  gather_facts: false
+  vars:
+    lab_home_gateway: "{{ hostvars['localhost'].ansible_facts.default_ipv4.gateway | default('') }}"
+    lab_ci_runner_names: [ci-vm-check, ci-vm-release]
+  tasks:
+    - name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket, sys
+            host = sys.argv[1]
+            for port in (53, 80, 443):
+                try:
+                    socket.create_connection((host, port), timeout=3).close()
+                except OSError:
+                    continue
+                print(f"{host}:{port} answered")
+                sys.exit(1)
+          - "{{ lab_home_gateway }}"
+      register: lan_closed
+      changed_when: false
+      failed_when: false
+      when: lab_home_gateway | length > 0
+
+    - name: Host is closed beyond DNS and DHCP (SSH)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import socket, sys
+            try:
+                socket.create_connection(("192.168.130.1", 22), timeout=3).close()
+            except OSError:
+                sys.exit(0)
+            print("192.168.130.1:22 answered")
+            sys.exit(1)
+      register: host_closed
+      changed_when: false
+      failed_when: false
+
+    - name: DNS through the host still works
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, deb.debian.org]
+      register: dns_works
+      changed_when: false
+      failed_when: false
+
+    - name: Read the Gitea admin env
+      delegate_to: infra-vm
+      run_once: true
+      ansible.builtin.slurp:
+        src: /etc/lab/gitea-admin.env
+      register: gitea_admin_env
+      failed_when: false
+      no_log: true
+
+    # An offline runner and a runner left on infra-vm both show here.
+    - name: Runners of organization {{ lab_gitea_org }}
+      delegate_to: localhost
+      become: false
+      run_once: true
+      ansible.builtin.uri:
+        url: https://git.lab.local/api/v1/orgs/{{ lab_gitea_org }}/actions/runners
+        ca_path: "{{ lab_tls_dir }}/rootCA.pem"
+        headers:
+          Authorization: >-
+            token {{ (gitea_admin_env.content | default('') | b64decode).splitlines()
+                     | select('match', '^GITEA_ADMIN_TOKEN=') | first | default('=') | split('=', 1) | last }}
+        timeout: 15
+        status_code: 200
+      register: org_runners
+      failed_when: false
+      no_log: true
+
+    - name: ci-vm failures
+      ansible.builtin.set_fact:
+        ci_failures: >-
+          {%- set out = [] -%}
+          {%- if lan_closed is skipped -%}
+          {%-   set _ = out.append('no home LAN gateway in host facts') -%}
+          {%- elif lan_closed.rc != 0 -%}
+          {%-   set _ = out.append('ci-vm reaches the home LAN: ' ~ lan_closed.stdout) -%}
+          {%- endif -%}
+          {%- if host_closed.rc != 0 -%}
+          {%-   set _ = out.append('ci-vm reaches the host: ' ~ host_closed.stdout) -%}
+          {%- endif -%}
+          {%- if dns_works.rc != 0 -%}
+          {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
+          {%- endif -%}
+          {%- if gitea_admin_env.content is not defined -%}
+          {%-   set _ = out.append('could not read /etc/lab/gitea-admin.env on infra-vm') -%}
+          {%- elif org_runners.status | default(-1) != 200 -%}
+          {%-   set _ = out.append('runner list returned ' ~ (org_runners.status | default('none'))) -%}
+          {%- else -%}
+          {%-   set runners = org_runners.json.runners | default([]) -%}
+          {%-   set names = runners | map(attribute='name') | sort -%}
+          {%-   if names != lab_ci_runner_names | sort -%}
+          {%-     set _ = out.append('runners of ' ~ lab_gitea_org ~ ' are ' ~ names ~ ', want ' ~ lab_ci_runner_names) -%}
+          {%-   endif -%}
+          {%-   for r in runners if r.status != 'online' -%}
+          {%-     set _ = out.append('runner ' ~ r.name ~ ' is ' ~ r.status) -%}
+          {%-   endfor -%}
+          {%- endif -%}
+          {{ out | join('; ') }}
+
+    - name: ci-vm checks pass
+      ansible.builtin.assert:
+        that: ci_failures | length == 0
+        fail_msg: "{{ ci_failures }}"
+        success_msg: isolation and runners ok

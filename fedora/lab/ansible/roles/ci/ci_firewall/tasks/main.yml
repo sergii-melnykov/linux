@@ -3,13 +3,13 @@
 # Needs ci_uid from ci_base.
 - name: Lab uplink interface
   ansible.builtin.set_fact:
-    ci_uplink: "{{ ansible_default_ipv4.interface }}"
+    ci_uplink: "{{ ansible_facts.default_ipv4.interface }}"
 
 - name: Require the uplink to carry the lab address
   ansible.builtin.assert:
     that:
-      - ansible_default_ipv4.address == '192.168.130.30'
-    fail_msg: "default route is not on the lab network: {{ ansible_default_ipv4 }}"
+      - ansible_facts.default_ipv4.address == '192.168.130.30'
+    fail_msg: "default route is not on the lab network: {{ ansible_facts.default_ipv4 }}"
     quiet: true
 
 - name: Firewall directory
