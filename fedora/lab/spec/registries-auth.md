@@ -18,7 +18,7 @@ Clients:
 - `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 20 newest versions of each package and deletes older versions past 30 days. The infra play sets that cleanup rule.
 - `pnpm publish` / `npm publish` to `https://npm.lab.local`.
 - `cargo publish --registry kellnr`. `~/.cargo/config.toml` points crates.io at the Kellnr proxy and declares a separate registry for publish.
-- Each Zot upstream has its own prefix: `docker/` for Docker Hub, `ghcr/` for GHCR, `mcr/` for `mcr.microsoft.com`. A path is asked from one upstream only, so a Docker Hub namespace cannot answer for a GHCR image.
+- Each Zot upstream has its own prefix: `docker/` for Docker Hub, `ghcr/` for GHCR, `mcr/` for `mcr.microsoft.com`. A path is asked from one upstream only, so a Docker Hub namespace cannot answer for a GHCR image. Zot accepts Docker manifest media types (`http.compat: docker2s2`): mcr and many Docker Hub tags serve only those.
 - k3s `registries.yaml`: `docker.io` and `ghcr.io` through Zot with a `rewrite` to the prefix, `git.lab.local` to Gitea Packages, no auth for `git.lab.local`.
 - dockerd cannot rewrite a mirror path, so on apps-vm, ci-vm, and the host an image from an upstream is referenced as `zot.lab.local/<prefix>/<path>`, Docker Hub included. dockerd has no `registry-mirrors` entry for Zot.
 
@@ -29,7 +29,7 @@ Gitea, Verdaccio, and Kellnr each have their own `admin` and `ci`. Passwords and
 - **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces and the Docker login on apps-vm. No token that can write is on apps-vm. If a user named `lab` already exists, the play stops and does not delete it. `REGISTRY_TOKEN` is rotated once, because the old token was stored in app namespaces; a marker file on infra-vm keeps a later play from rotating it again.
 - **Verdaccio.** No organizations. Anonymous read. Publish rights are the names in `ansible/group_vars/registry_access.yml`, starting with `admin` and `ci`. Verdaccio keeps its own passwords; a Gitea login does not publish to npm. The play adds missing htpasswd entries and does not delete extra ones. `max_users: -1` keeps self-registration off.
 - **Kellnr.** Group `lab`, created once. Public crate downloads stay anonymous. Ansible does not assign crate owners.
-- **Zot.** User `admin` and group `lab`, anonymous read, no push for anyone. The git list for Zot is only `admin`. There is no `ci` user.
+- **Zot.** Users `admin` and `pull`, group `lab`, anonymous read, no push for anyone. There is no `ci` user. `pull` reads only; it is the Docker login on apps-vm, because Zot answers the `/v2/` ping of Docker 20.10 with 401 and that daemon then refuses an anonymous pull. Newer Docker and containerd pull anonymously.
 
 Anonymous read is limited by source address: Caddy refuses apps-vm on npm and cargo. See [network-security.md](network-security.md).
 

@@ -1,4 +1,10 @@
 ---
+- name: Known certificate pair
+  ansible.builtin.assert:
+    that: lab_tls_pair in lab_tls_pairs
+    fail_msg: "lab_tls_pair must be one of {{ lab_tls_pairs.keys() | list }}, got {{ lab_tls_pair }}"
+    quiet: true
+
 - name: TLS directory on the guest
   ansible.builtin.file:
     path: /etc/lab/tls
@@ -9,19 +15,27 @@
 
 - name: Copy certificate
   ansible.builtin.copy:
-    src: "{{ lab_tls_dir }}/cert.pem"
-    dest: /etc/lab/tls/cert.pem
+    src: "{{ lab_tls_dir }}/{{ lab_tls_pairs[lab_tls_pair].cert }}"
+    dest: "/etc/lab/tls/{{ lab_tls_pairs[lab_tls_pair].cert }}"
     owner: root
     group: root
     mode: "0644"
+  register: lab_tls_cert
 
 - name: Copy private key
   ansible.builtin.copy:
-    src: "{{ lab_tls_dir }}/key.pem"
-    dest: /etc/lab/tls/key.pem
+    src: "{{ lab_tls_dir }}/{{ lab_tls_pairs[lab_tls_pair].key }}"
+    dest: "/etc/lab/tls/{{ lab_tls_pairs[lab_tls_pair].key }}"
     owner: root
     group: root
     mode: "0600"
+  register: lab_tls_key
+
+- name: Remove the pair this guest must not hold
+  ansible.builtin.file:
+    path: "/etc/lab/tls/{{ item }}"
+    state: absent
+  loop: "{{ lab_tls_pairs | dict2items | rejectattr('key', 'equalto', lab_tls_pair) | map(attribute='value') | map('dict2items') | flatten | map(attribute='value') | list }}"
 
 - name: Copy root CA
   ansible.builtin.copy:
@@ -30,3 +44,8 @@
     owner: root
     group: root
     mode: "0644"
+
+# Read by roles that serve the pair (Caddy reloads its certificates).
+- name: Whether the pair changed
+  ansible.builtin.set_fact:
+    lab_tls_changed: "{{ lab_tls_cert is changed or lab_tls_key is changed }}"

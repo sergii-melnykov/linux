@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–20 are in the tree. A `site.yml` run on the three existing guests was green on 2026-12-14; a run from nothing was not done. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phases 21–23 and 25 are open. Order of work: 25, 21, 22, 23.
+Status: phases 1–20 are in the tree. A `site.yml` run on the three existing guests was green on 2026-12-14; a run from nothing was not done. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phases 21–23 are open; phase 25 is done except the notebook sidecar. Order of work: 21, 22, 23.
 
 ## Problem
 
@@ -122,4 +122,4 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 22 | Gitea: protected `main` and `staging` in app repositories, package cleanup rule. | open |
 | 23 | `verify.yml` checks phases 19–22. | open |
 | 24 | One live `site.yml` run of the tree as it is, on the three guests, to a green verify. Each failure becomes a gap row before it is fixed. Done before phase 21: that cutover is one-way. | done 2026-12-14 as a repeat run on existing guests; a build from nothing was not done |
-| 25 | Hardening from the 2026-12-14 audit: own certificate for apps-vm, Zot prefix per upstream, notebook sidecar and Adminer removed, Compose config files in the lab tree, containers closed off from Pods and guest ports. | open |
+| 25 | Hardening from the 2026-12-14 audit: own certificate for apps-vm, Zot prefix per upstream, notebook sidecar and Adminer removed, Compose config files in the lab tree, containers closed off from Pods and guest ports. Zot user `pull` (read only) is the Docker login on apps-vm. | done 2026-12-14, except the notebook sidecar: it stays until R2 backups are on (gap 32) |

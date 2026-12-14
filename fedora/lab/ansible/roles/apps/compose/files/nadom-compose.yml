@@ -44,7 +44,7 @@ services:
         condition: service_healthy
 
   db:
-    image: docker.io/library/mariadb:10.6
+    image: zot.lab.local/docker/library/mariadb:10.6
     restart: unless-stopped
     env_file:
       - /etc/lab/nadom.env

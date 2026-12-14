@@ -75,7 +75,7 @@
       - up
       - -d
   register: compose_up
-  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
 
 - name: Ensure Gitea admin, organization, and ci user
   ansible.builtin.command:

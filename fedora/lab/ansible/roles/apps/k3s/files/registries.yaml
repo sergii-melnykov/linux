@@ -1,10 +1,16 @@
+# Zot keeps one prefix per upstream (docker/, ghcr/, mcr/), so a name from one
+# registry is never answered by another. containerd rewrites the path for the mirror.
 mirrors:
   docker.io:
     endpoint:
       - "https://zot.lab.local"
+    rewrite:
+      "^(.*)$": "docker/$1"
   ghcr.io:
     endpoint:
       - "https://zot.lab.local"
+    rewrite:
+      "^(.*)$": "ghcr/$1"
   git.lab.local:
     endpoint:
       - "https://git.lab.local"

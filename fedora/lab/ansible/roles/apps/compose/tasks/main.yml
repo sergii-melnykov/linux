@@ -140,33 +140,45 @@
 
 - name: Nadom MariaDB config
   ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/projects/master-nadom/docker/mysql/my.cnf"
+    src: nadom-my.cnf
     dest: /etc/lab/nadom/my.cnf
     owner: root
     group: root
     mode: "0644"
 
-- name: Nadom database init
+- name: Nadom URL fix after the first import
   ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/projects/master-nadom/docker/db-init/"
-    dest: /etc/lab/nadom/db-init/
+    src: nadom-99-fix-urls.sh
+    dest: /etc/lab/nadom/db-init/99-fix-urls.sh
     owner: root
     group: root
-    # 0644 here and 0755 on the script in the next task changed both on every run.
-    mode: preserve
-
-- name: Nadom database init scripts
-  ansible.builtin.file:
-    path: /etc/lab/nadom/db-init/99-fix-urls.sh
     mode: "0755"
+
+# Optional: MariaDB loads it only into an empty database. Without it the shop starts empty.
+- name: Nadom database dump on the host
+  delegate_to: localhost
+  become: false
+  ansible.builtin.stat:
+    path: "{{ lookup('env', 'HOME') }}/projects/master-nadom/docker/db-init/01-dump.sql.gz"
+  register: nadom_dump
+
+- name: Nadom database dump
+  ansible.builtin.copy:
+    src: "{{ nadom_dump.stat.path }}"
+    dest: /etc/lab/nadom/db-init/01-dump.sql.gz
+    owner: root
+    group: root
+    mode: "0644"
+  when: nadom_dump.stat.exists
 
 - name: Notebook nginx config
   ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/projects/notebook/nginx/nginx.conf"
+    src: notebook-nginx.conf
     dest: /etc/lab/notebook/nginx.conf
     owner: root
     group: root
     mode: "0644"
+  register: notebook_nginx_conf
 
 - name: Notebook backup env
   ansible.builtin.copy:
@@ -189,7 +201,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart Docker
+  notify: Reload Docker
 
 - name: Registry CA for the guest docker daemon
   ansible.builtin.copy:
@@ -208,7 +220,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart Docker
+  notify: Reload Docker
 
 - name: Compose namespace
   ansible.builtin.command:
@@ -243,8 +255,8 @@
       - -c
       - >-
         /usr/local/bin/k3s kubectl -n compose create secret tls lab-tls
-        --cert=/etc/lab/tls/cert.pem
-        --key=/etc/lab/tls/key.pem
+        --cert=/etc/lab/tls/apps-cert.pem
+        --key=/etc/lab/tls/apps-key.pem
         --dry-run=client -o yaml
         | /usr/local/bin/k3s kubectl apply -f -
   register: tls_secret
@@ -311,11 +323,37 @@
   no_log: true
   changed_when: false
 
-- name: Drop a Zot admin login left by older runs (Zot allows anonymous pull)
+# Zot allows anonymous read, but it answers the /v2/ ping of Docker 20.10 with
+# 401 and that daemon then refuses to pull without a login. User pull reads only.
+- name: Read the Zot pull login
+  ansible.builtin.slurp:
+    src: /etc/lab/zot-admin.env
+  delegate_to: infra-vm
+  register: zot_env
+  no_log: true
+
+- name: Log Docker in to Zot as the read-only pull user
   ansible.builtin.command:
-    argv: [docker, logout, zot.lab.local]
+    argv:
+      - python3
+      - -c
+      - |
+        import os, subprocess
+        vals = dict(
+            line.split("=", 1)
+            for line in os.environ["LAB_ZOT_ENV"].splitlines()
+            if "=" in line
+        )
+        subprocess.run(
+            ["docker", "login", "zot.lab.local", "--username", vals["ZOT_USER_pull"], "--password-stdin"],
+            input=vals["ZOT_PASSWORD_pull"],
+            text=True,
+            check=True,
+        )
+  environment:
+    LAB_ZOT_ENV: "{{ zot_env.content | b64decode }}"
+  no_log: true
   changed_when: false
-  failed_when: false
 
 - name: Start Compose projects whose images exist
   ansible.builtin.command:
@@ -327,11 +365,32 @@
       - /etc/lab/{{ item.key }}/compose.yml
       - up
       - -d
+      # A service removed from the compose file (Adminer) goes away too.
+      - --remove-orphans
   loop: "{{ lab_compose_state | dict2items | selectattr('value.deployed') | list }}"
   loop_control:
     label: "{{ item.key }}"
   register: compose_up
-  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
+
+# nginx.conf is a bind-mounted file. The copy replaces its inode, which a running
+# container does not see.
+- name: Recreate notebook nginx after its config changed
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - --env-file
+      - /etc/lab/notebook.env
+      - -f
+      - /etc/lab/notebook/compose.yml
+      - up
+      - -d
+      - --force-recreate
+      - --no-deps
+      - nginx
+  when:
+    - notebook_nginx_conf is changed
+    - lab_compose_state.notebook.deployed
 
 - name: Compose projects that stay down
   ansible.builtin.debug:

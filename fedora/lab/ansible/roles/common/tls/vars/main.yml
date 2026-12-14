@@ -1,0 +1,4 @@
+---
+lab_tls_pairs:
+  lab: { cert: cert.pem, key: key.pem }
+  apps: { cert: apps-cert.pem, key: apps-key.pem }

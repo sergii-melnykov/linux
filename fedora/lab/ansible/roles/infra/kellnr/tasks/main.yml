@@ -54,7 +54,7 @@
       - up
       - -d
   register: compose_up
-  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
 
 - name: Kellnr access script
   ansible.builtin.copy:

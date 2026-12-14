@@ -129,7 +129,7 @@
       - up
       - -d
   register: compose_up
-  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
 
 # The kubeconfig is bind-mounted by path; a new inode is visible only after recreate.
 - name: Recreate Act Runner after the kubeconfig was replaced

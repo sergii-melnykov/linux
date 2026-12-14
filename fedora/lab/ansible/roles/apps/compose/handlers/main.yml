@@ -1,5 +1,6 @@
 ---
-- name: Restart Docker
+# SIGHUP: registry-mirrors is reloadable, so running containers keep running.
+- name: Reload Docker
   ansible.builtin.systemd:
     name: docker
-    state: restarted
+    state: reloaded

@@ -7,6 +7,8 @@ verdaccio_publishers:
   - ci
 zot_users:
   - admin
+  # Read only. Docker 20.10 on apps-vm needs a login: Zot answers its /v2/ ping with 401.
+  - pull
 lab_org_secrets:
   - REGISTRY_TOKEN
   - NPM_TOKEN

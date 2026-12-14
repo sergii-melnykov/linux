@@ -17,7 +17,6 @@
     mode: "0600"
     content: |
       {
-        "registry-mirrors": ["https://zot.lab.local"],
         "log-driver": "local"
       }
   register: ci_docker_config

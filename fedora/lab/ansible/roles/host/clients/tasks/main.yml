@@ -49,7 +49,7 @@
     group: root
     mode: "0644"
   become: true
-  notify: Restart Docker
+  notify: Reload Docker
 
 - name: Gitea Packages CA for the host docker daemon
   ansible.builtin.copy:
@@ -59,9 +59,9 @@
     group: root
     mode: "0644"
   become: true
-  notify: Restart Docker
+  notify: Reload Docker
 
-- name: Docker Hub mirror on the host
+- name: No Zot mirror in the host Docker daemon (Zot paths carry a prefix)
   ansible.builtin.command:
     argv:
       - python3
@@ -69,4 +69,4 @@
   become: true
   register: docker_mirror
   changed_when: docker_mirror.stdout == "changed"
-  notify: Restart Docker
+  notify: Reload Docker

@@ -9,24 +9,45 @@
     "accessControl": {
       "groups": {
         "lab": {
-          "users": ["admin"]
+          "users": [
+            "admin"
+          ]
         }
       },
       "repositories": {
         "**": {
-          "anonymousPolicy": ["read"]
+          "anonymousPolicy": [
+            "read"
+          ],
+          "policies": [
+            {
+              "users": [
+                "pull"
+              ],
+              "actions": [
+                "read"
+              ]
+            }
+          ]
         }
       },
       "adminPolicy": {
-        "users": ["admin"],
-        "actions": ["read"]
+        "users": [
+          "admin"
+        ],
+        "actions": [
+          "read"
+        ]
       }
     },
     "auth": {
       "htpasswd": {
         "path": "/etc/zot/htpasswd"
       }
-    }
+    },
+    "compat": [
+      "docker2s2"
+    ]
   },
   "extensions": {
     "search": {
@@ -39,19 +60,43 @@
       "enable": true,
       "registries": [
         {
-          "urls": ["https://index.docker.io"],
+          "urls": [
+            "https://index.docker.io"
+          ],
           "onDemand": true,
-          "tlsVerify": true
+          "tlsVerify": true,
+          "content": [
+            {
+              "prefix": "**",
+              "destination": "/docker"
+            }
+          ]
         },
         {
-          "urls": ["https://ghcr.io"],
+          "urls": [
+            "https://ghcr.io"
+          ],
           "onDemand": true,
-          "tlsVerify": true
+          "tlsVerify": true,
+          "content": [
+            {
+              "prefix": "**",
+              "destination": "/ghcr"
+            }
+          ]
         },
         {
-          "urls": ["https://mcr.microsoft.com"],
+          "urls": [
+            "https://mcr.microsoft.com"
+          ],
           "onDemand": true,
-          "tlsVerify": true
+          "tlsVerify": true,
+          "content": [
+            {
+              "prefix": "**",
+              "destination": "/mcr"
+            }
+          ]
         }
       ]
     }

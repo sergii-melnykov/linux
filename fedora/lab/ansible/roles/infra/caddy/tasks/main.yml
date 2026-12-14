@@ -33,10 +33,11 @@
       - up
       - -d
   register: compose_up
-  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Started|Created|Recreated|Creating)')
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
 
+# A plain reload skips an unchanged config, so new certificate files need --force.
 - name: Reload Caddy
-  when: caddyfile.changed
+  when: caddyfile.changed or (lab_tls_changed | default(false) | bool)
   ansible.builtin.command:
     argv:
       - docker-compose
@@ -49,6 +50,7 @@
       - reload
       - --config
       - /etc/caddy/Caddyfile
+      - --force
 
 - name: Publish lab-smoke image when missing
   ansible.builtin.import_role:

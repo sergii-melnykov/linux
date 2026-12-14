@@ -5,8 +5,13 @@
   gather_facts: false
   vars:
     lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
-    lab_cert: "{{ lab_tls_dir }}/cert.pem"
-    lab_key: "{{ lab_tls_dir }}/key.pem"
+    lab_tls_issue:
+      - cert: cert.pem
+        key: key.pem
+        names: [git.lab.local, npm.lab.local, cargo.lab.local, zot.lab.local]
+      - cert: apps-cert.pem
+        key: apps-key.pem
+        names: [nadom.lab.local, notebook.lab.local]
     lab_sslip_cert: "{{ lab_tls_dir }}/sslip-cert.pem"
     lab_sslip_key: "{{ lab_tls_dir }}/sslip-key.pem"
     lab_sslip_name: "*.192.168.130.20.sslip.io"
@@ -17,43 +22,28 @@
         state: directory
         mode: "0700"
 
-    - name: Read certificate SANs
+    # A pair is issued again when its names differ from the list in any way. The lab
+    # pair once also held nadom and notebook, and its key was on apps-vm.
+    - name: Read the names of the lab and apps certificates
       ansible.builtin.command:
-        argv:
-          - openssl
-          - x509
-          - -in
-          - "{{ lab_cert }}"
-          - -noout
-          - -ext
-          - subjectAltName
-      register: cert_sans
+        argv: [openssl, x509, -in, "{{ lab_tls_dir }}/{{ item.cert }}", -noout, -ext, subjectAltName]
+      loop: "{{ lab_tls_issue }}"
+      loop_control:
+        label: "{{ item.cert }}"
+      register: pair_sans
       changed_when: false
       failed_when: false
 
-    - name: Issue lab certificate
+    - name: Issue the lab and apps certificates
       ansible.builtin.command:
-        argv:
-          - mkcert
-          - -cert-file
-          - "{{ lab_cert }}"
-          - -key-file
-          - "{{ lab_key }}"
-          - git.lab.local
-          - npm.lab.local
-          - cargo.lab.local
-          - zot.lab.local
-          - nadom.lab.local
-          - notebook.lab.local
+        argv: "{{ ['mkcert', '-cert-file', lab_tls_dir ~ '/' ~ item.item.cert, '-key-file', lab_tls_dir ~ '/' ~ item.item.key] + item.item.names }}"
       become: false
+      loop: "{{ pair_sans.results }}"
+      loop_control:
+        label: "{{ item.item.cert }}"
       when: >-
-        cert_sans.rc != 0
-        or 'DNS:git.lab.local' not in (cert_sans.stdout | default(''))
-        or 'DNS:npm.lab.local' not in (cert_sans.stdout | default(''))
-        or 'DNS:cargo.lab.local' not in (cert_sans.stdout | default(''))
-        or 'DNS:zot.lab.local' not in (cert_sans.stdout | default(''))
-        or 'DNS:nadom.lab.local' not in (cert_sans.stdout | default(''))
-        or 'DNS:notebook.lab.local' not in (cert_sans.stdout | default(''))
+        item.rc != 0
+        or (item.stdout | regex_findall('DNS:([^,\\s]+)') | sort) != (item.item.names | sort)
 
     - name: Read sslip certificate SANs
       ansible.builtin.command:
@@ -83,10 +73,13 @@
         sslip_sans.rc != 0
         or 'DNS:*.192.168.130.20.sslip.io' not in (sslip_sans.stdout | default(''))
 
-    - name: Private key mode
+    - name: Private key modes
       ansible.builtin.file:
-        path: "{{ lab_key }}"
+        path: "{{ lab_tls_dir }}/{{ item.key }}"
         mode: "0600"
+      loop: "{{ lab_tls_issue }}"
+      loop_control:
+        label: "{{ item.key }}"
 
     - name: sslip private key mode
       ansible.builtin.file:

@@ -1,0 +1,4 @@
+---
+# Which mkcert pair this guest gets: lab (infra names, infra-vm) or apps (nadom and
+# notebook, apps-vm). A guest never holds the key of the other pair.
+lab_tls_pair: lab

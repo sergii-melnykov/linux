@@ -16,7 +16,9 @@
         enabled: true
         state: started
   roles:
-    - tls
+    - role: tls
+      vars:
+        lab_tls_pair: apps
     - upgrades
     - firewall
     - k3s
