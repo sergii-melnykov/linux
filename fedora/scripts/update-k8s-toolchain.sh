@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Upgrade Docker and mise (global pinned tools).
-# kubectl / Helm / Minikube / helmfile / helm-diff come from mise (config/mise-global.toml).
+# kubectl / Helm / Minikube come from mise (config/mise-global.toml).
 set -euo pipefail
 
 if [[ "${EUID:-}" -ne 0 ]]; then
@@ -90,26 +90,6 @@ capture_helm() {
     fi
 }
 
-capture_helm_diff() {
-    local out
-    out="$(mise_user_shell 'helm plugin list 2>/dev/null | awk "\$1 == \"diff\" { print \$2; exit }"')"
-    if [[ -n "${out}" ]]; then
-        echo "${out}"
-    else
-        version_na
-    fi
-}
-
-capture_helmfile() {
-    local out
-    out="$(mise_user_shell 'helmfile --version 2>/dev/null | sed -nE "s/^helmfile version ([^ ]+).*/\1/p"')"
-    if [[ -n "${out}" ]]; then
-        echo "${out}"
-    else
-        version_na
-    fi
-}
-
 snapshot_versions() {
     local slot="$1"
     if [[ "${slot}" == "before" ]]; then
@@ -123,8 +103,6 @@ snapshot_versions() {
     versions[mise]="$(capture_mise)"
     versions[tilt-mise]="$(capture_tilt_mise)"
     versions[helm]="$(capture_helm)"
-    versions[helm-diff]="$(capture_helm_diff)"
-    versions[helmfile]="$(capture_helmfile)"
 }
 
 print_summary_table() {
@@ -135,8 +113,6 @@ print_summary_table() {
         mise
         tilt-mise
         helm
-        helm-diff
-        helmfile
     )
     local labels=(
         "Docker Engine"
@@ -145,8 +121,6 @@ print_summary_table() {
         "mise"
         "Tilt (mise shim)"
         "Helm"
-        "Helm plugin: diff"
-        "helmfile"
     )
 
     log "Summary"
@@ -172,7 +146,7 @@ print_summary_table() {
     done
     echo ""
     echo "Minikube? Recreate cluster for new Kubernetes: minikube delete && minikube start"
-    echo "Pin bumps for kubectl/helm/minikube/helmfile: edit config/mise-global.toml, then re-run this script."
+    echo "Pin bumps for kubectl/helm/minikube: edit config/mise-global.toml, then re-run this script."
 }
 
 update_docker() {
@@ -194,9 +168,6 @@ set -e
 export PATH="$HOME/.local/bin:$PATH"
 eval "$(mise activate bash)"
 mise upgrade -y 2>/dev/null || mise install -u
-# postinstall runs only when Helm is freshly installed; ensure diff for existing pins
-helm plugin list 2>/dev/null | awk '\''$1 == "diff" { found = 1 } END { exit !found }'\'' \
-  || helm plugin install https://github.com/databus23/helm-diff --verify=false
 '
     fi
 }
