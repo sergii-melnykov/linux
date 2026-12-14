@@ -19,7 +19,19 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Update CA certificates
+  register: ci_lab_root
+
+# A task, not a handler: a handler notified in a run that fails later is lost,
+# and the next run sees the copy as unchanged. The link in /etc/ssl/certs shows
+# whether update-ca-certificates has run since.
+- name: Lab root in the CA bundle
+  ansible.builtin.stat:
+    path: /etc/ssl/certs/lab-mkcert-root.pem
+  register: ci_lab_root_link
+
+- name: Update CA certificates
+  ansible.builtin.command: update-ca-certificates
+  when: ci_lab_root.changed or not ci_lab_root_link.stat.exists
 
 # cloud-init installs Debian's docker.io on every guest and starts it as root.
 # Mask the system units first, so neither that daemon nor the docker-ce postinst
@@ -179,5 +191,3 @@
     timeout: 60
   loop: "{{ ci_users }}"
 
-- name: Apply the CA store before any daemon starts
-  ansible.builtin.meta: flush_handlers
