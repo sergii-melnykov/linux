@@ -43,36 +43,21 @@ def main():
     admin_env = read_env(ADMIN_ENV)
     ci_env = read_env(CI_ENV)
     pull_env = read_env(PULL_ENV)
-    changed |= ensure_user(names, admin, admin_env, "GITEA_ADMIN_PASSWORD", True)
-    changed |= ensure_user(names, ci, ci_env, "GITEA_CI_PASSWORD", False)
-    changed |= ensure_user(names, pull, pull_env, "GITEA_PULL_PASSWORD", False)
-    changed |= ensure_token(
-        admin_env,
-        "GITEA_ADMIN_TOKEN",
-        admin,
-        "lab-admin",
-        ADMIN_SCOPES,
-    )
-    changed |= ensure_ci_token(ci_env, ci)
-    changed |= ensure_token(pull_env, "GITEA_PULL_TOKEN", pull, "lab-pull", PULL_SCOPES)
     admin_env["GITEA_ADMIN_USER"] = admin
     ci_env["GITEA_CI_USER"] = ci
     pull_env["GITEA_PULL_USER"] = pull
-    changed |= write_env(
-        ADMIN_ENV,
-        ("GITEA_ADMIN_USER", "GITEA_ADMIN_PASSWORD", "GITEA_ADMIN_TOKEN"),
-        admin_env,
-    )
-    changed |= write_env(
-        CI_ENV,
-        ("GITEA_CI_USER", "GITEA_CI_PASSWORD", "GITEA_CI_TOKEN"),
-        ci_env,
-    )
-    changed |= write_env(
-        PULL_ENV,
-        ("GITEA_PULL_USER", "GITEA_PULL_PASSWORD", "GITEA_PULL_TOKEN"),
-        pull_env,
-    )
+    # Every password and token is written to disk as soon as it exists, so a
+    # failed run never leaves a Gitea user whose secret is lost.
+    admin_save = saver(ADMIN_ENV, ("GITEA_ADMIN_USER", "GITEA_ADMIN_PASSWORD", "GITEA_ADMIN_TOKEN"), admin_env)
+    ci_save = saver(CI_ENV, ("GITEA_CI_USER", "GITEA_CI_PASSWORD", "GITEA_CI_TOKEN"), ci_env)
+    pull_save = saver(PULL_ENV, ("GITEA_PULL_USER", "GITEA_PULL_PASSWORD", "GITEA_PULL_TOKEN"), pull_env)
+    changed |= ensure_user(names, admin, admin_env, "GITEA_ADMIN_PASSWORD", True, admin_save)
+    changed |= ensure_user(names, ci, ci_env, "GITEA_CI_PASSWORD", False, ci_save)
+    changed |= ensure_user(names, pull, pull_env, "GITEA_PULL_PASSWORD", False, pull_save)
+    changed |= ensure_token(admin_env, "GITEA_ADMIN_TOKEN", admin, "lab-admin", ADMIN_SCOPES, admin_save)
+    changed |= ensure_ci_token(ci_env, ci, ci_save)
+    changed |= ensure_token(pull_env, "GITEA_PULL_TOKEN", pull, "lab-pull", PULL_SCOPES, pull_save)
+    changed |= admin_save() | ci_save() | pull_save()
     if not CI_ROTATED.exists():
         CI_ROTATED.write_text("REGISTRY_TOKEN rotated once; do not rotate again.\n")
         CI_ROTATED.chmod(0o600)
@@ -96,13 +81,17 @@ def usernames(text):
     return found
 
 
-def ensure_user(names, username, env, password_key, is_admin):
-    if username in names:
-        if password_key not in env:
-            sys.exit(f"user {username} exists but {password_key} is not saved")
-        return False
-    if password_key not in env:
+def ensure_user(names, username, env, password_key, is_admin, save):
+    generated = password_key not in env
+    if generated:
         env[password_key] = secrets.token_hex(24)
+        save()
+    if username in names:
+        if not generated:
+            return False
+        # The user exists but its password was lost: set the saved one.
+        set_password(username, env[password_key])
+        return True
     argv = [
         "admin",
         "user",
@@ -113,6 +102,7 @@ def ensure_user(names, username, env, password_key, is_admin):
         env[password_key],
         "--email",
         f"{username}@lab.local",
+        "--must-change-password=false",
     ]
     if is_admin:
         argv.append("--admin")
@@ -123,7 +113,23 @@ def ensure_user(names, username, env, password_key, is_admin):
     return True
 
 
-def ensure_token(env, key, username, token_name, scopes):
+def set_password(username, password):
+    changed = gitea(
+        "admin",
+        "user",
+        "change-password",
+        "--username",
+        username,
+        "--password",
+        password,
+        "--must-change-password=false",
+    )
+    if changed.returncode != 0:
+        sys.stderr.write(changed.stderr or changed.stdout)
+        sys.exit(changed.returncode or 1)
+
+
+def ensure_token(env, key, username, token_name, scopes, save):
     if key in env and env[key]:
         return False
     issued = gitea(
@@ -142,20 +148,24 @@ def ensure_token(env, key, username, token_name, scopes):
         sys.stderr.write(issued.stderr or issued.stdout)
         sys.exit(issued.returncode or 1)
     env[key] = issued.stdout.strip()
+    save()
     return True
 
 
-def ensure_ci_token(env, username):
+def ensure_ci_token(env, username, save):
     """Issue the ci token, or rotate the pre-phase-21 token once."""
     if env.get("GITEA_CI_TOKEN") and CI_ROTATED.exists():
         return False
     password = env["GITEA_CI_PASSWORD"]
+    # The token API takes basic auth only; make Gitea match the saved password
+    # and clear must-change-password, which blocks basic auth.
+    set_password(username, password)
     names = {item["name"] for item in api_basic("GET", f"/api/v1/users/{username}/tokens", username, password)}
     # A half-finished earlier rotation left lab-ci-2 without its value on disk.
     if CI_TOKEN_NEW in names:
         api_basic("DELETE", f"/api/v1/users/{username}/tokens/{CI_TOKEN_NEW}", username, password)
     env.pop("GITEA_CI_TOKEN", None)
-    ensure_token(env, "GITEA_CI_TOKEN", username, CI_TOKEN_NEW, CI_SCOPES)
+    ensure_token(env, "GITEA_CI_TOKEN", username, CI_TOKEN_NEW, CI_SCOPES, save)
     if CI_TOKEN_OLD in names:
         api_basic("DELETE", f"/api/v1/users/{username}/tokens/{CI_TOKEN_OLD}", username, password)
     return True
@@ -295,8 +305,12 @@ def read_env(path):
     return values
 
 
+def saver(path, keys, values):
+    return lambda: write_env(path, keys, values)
+
+
 def write_env(path, keys, values):
-    text = "".join(f"{key}={values[key]}\n" for key in keys)
+    text = "".join(f"{key}={values[key]}\n" for key in keys if key in values)
     previous = path.read_text() if path.exists() else None
     if previous == text:
         return False
