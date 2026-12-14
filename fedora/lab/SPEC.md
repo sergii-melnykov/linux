@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–9 and 11–20 are in the tree; nothing from 11–20 was checked on running guests yet. Phase 10 (host cutover) was done by hand on 2026-12-13, except the README and the registry data. Phases 21–23 are open.
+Status: phases 1–20 are in the tree; nothing from 11–20 was checked on running guests yet. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phases 21–23 are open.
 
 ## Problem
 
@@ -89,7 +89,6 @@ verify does not assert image tags, Caddyfile contents, or SQL schema.
 - A per-app Ansible role, a GitHub Actions runner, a second runner on apps-vm.
 - Replacing the two Compose apps with charts. Publishing images or charts to Zot.
 - Restoring host k3s state into the guest. The apps-vm cluster is greenfield.
-- Deleting deprecated host scripts.
 
 ## Phases
 
@@ -108,7 +107,7 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 7 | rclone timer on both guests | done, replaced by phase 13 |
 | 8 | `lab/verify.sh` | done, replaced by phase 16 |
 | 9 | `cloudflared` on apps-vm in token mode | done; dashboard move is manual |
-| 10 | Stop host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, `notebook.service`; mark `27_k3s.sh`, `28_registry.sh`, and the hostkit home-cluster path deprecated in the README. | services removed by hand on 2026-12-13, no `cutover.yml`; README open |
+| 10 | Stop host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, `notebook.service`. Delete `25_qdrant.sh`, `27_k3s.sh`, `28_registry.sh`, `30_hostkit.sh`, `31_cloudflared.sh`, and `lib/hostkit`. | done 2026-12-14; services removed by hand, no `cutover.yml` |
 | 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | done |
 | 12 | `ansible-vault` file for the tunnel token and R2 keys. Remove every read of `~/.local/share/lab/rebuild-secrets`, including the env caches and `app-images.tar`. Compose projects start only when their images exist. | done |
 | 13 | Backup only on apps-vm: `pg_dump` of notebook, `mariadb-dump` of nadom, tar of volume `nadom-image`. Remove the role from infra-vm, the k3s artifacts, `awscli`, and the lifecycle task. | done |

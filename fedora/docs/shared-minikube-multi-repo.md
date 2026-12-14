@@ -2,7 +2,7 @@
 
 **Local dev only.** One Minikube cluster (`minikube`) on this laptop. Everything cluster-wide is installed **once** by `mise run cluster:ensure`; repos only deploy their own charts. No per-repo `ctlptl apply`, cert-manager, issuers or operators.
 
-**Unrelated on this host:** `docker-registry` on `localhost:5000` serves the **home k3s** cluster. Do **not** use :5000 for Minikube/Tilt. **Production k3s** runs on another server with its own registry.
+**Unrelated:** **Production k3s** runs on another server with its own registry. The lab VMs (`lab/`) have their own registries (Zot, Gitea Packages). Do **not** use them for Minikube/Tilt.
 
 ## What `cluster:ensure` owns
 

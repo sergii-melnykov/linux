@@ -416,46 +416,6 @@
       when: login_user != 'root'
       tags: [mkcert]
 
-    - name: Stat the legacy Cloudflare repo file
-      ansible.builtin.stat:
-        path: /etc/yum.repos.d/cloudflare.repo
-      register: legacy_cloudflare_repo
-      tags: [cloudflared]
-
-    - name: Read the legacy Cloudflare repo file
-      ansible.builtin.slurp:
-        src: /etc/yum.repos.d/cloudflare.repo
-      register: legacy_cloudflare_body
-      when: legacy_cloudflare_repo.stat.exists
-      tags: [cloudflared]
-
-    - name: Remove an invalid legacy Cloudflare repo file
-      ansible.builtin.file:
-        path: /etc/yum.repos.d/cloudflare.repo
-        state: absent
-      when:
-        - legacy_cloudflare_repo.stat.exists
-        - (legacy_cloudflare_body.content | default('') | b64decode) is not search('(?m)^\[.+\]')
-      tags: [cloudflared]
-
-    - name: Enable the cloudflared repository
-      ansible.builtin.yum_repository:
-        name: cloudflared-stable
-        file: cloudflared
-        description: cloudflared-stable
-        baseurl: https://pkg.cloudflare.com/cloudflared/rpm
-        enabled: true
-        gpgcheck: true
-        gpgkey: https://pkg.cloudflare.com/cloudflare-ascii-pubkey.gpg
-      tags: [cloudflared]
-
-    - name: Install cloudflared
-      ansible.builtin.dnf:
-        name: cloudflared
-        state: present
-        update_cache: true
-      tags: [cloudflared]
-
   handlers:
     - name: Restart Docker
       ansible.builtin.systemd:
