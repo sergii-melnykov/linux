@@ -17,7 +17,7 @@ Checklist for reinstalling OS with encryption.
 
 ```bash
 sudo dnf upgrade -y
-cd ~/projects/linux/fedora && ./setup.sh
+cd ~/projects/linux/fedora && sudo bash setup.sh
 ```
 
 Verify:
