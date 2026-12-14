@@ -168,7 +168,14 @@
       register: backup_recent
       changed_when: false
       failed_when: false
-      when: deployed_projects | length > 0
+      when:
+        - deployed_projects | length > 0
+        - lab_r2_configured | bool
+
+    - name: R2 is a placeholder, the backup check is skipped
+      ansible.builtin.debug:
+        msg: "lab_r2_account_id is a placeholder: no backups, verify does not check R2."
+      when: not (lab_r2_configured | bool)
 
     - name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
       ansible.builtin.command:

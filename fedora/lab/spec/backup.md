@@ -25,6 +25,7 @@ Not backed up, on purpose:
 - A failed dump of a deployed project fails the unit. Nothing partial is uploaded as a success.
 - `/etc/lab/backup/rclone.conf`, mode `0600`, is rendered from the vault. The R2 key is scoped to bucket `lab-backup`, object read and write, because it sits next to a public app.
 - The apps play starts the service once when a project is deployed and the prefix holds no object.
+- Until `vault_r2_account_id` is a real account ID (32 hex digits), backups are off: the role installs nothing, stops a timer left by an earlier run, and `verify.yml` skips the R2 check.
 
 ## Retention
 

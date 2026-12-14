@@ -1,87 +1,25 @@
 ---
-- name: Backup packages
-  ansible.builtin.apt:
-    name: rclone
-    state: present
-    update_cache: true
-    cache_valid_time: 3600
+- name: Back up to R2
+  ansible.builtin.include_tasks: r2.yml
+  when: lab_r2_configured | bool
 
-- name: Backup config directory
-  ansible.builtin.file:
-    path: /etc/lab/backup
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+# Placeholder R2 values: no backups. A timer from an earlier run would fail every
+# night, so stop it; the files stay and the next run with real values reuses them.
+- name: R2 is a placeholder, backups are off
+  when: not (lab_r2_configured | bool)
+  block:
+    - name: Backup timer unit
+      ansible.builtin.stat:
+        path: /etc/systemd/system/lab-backup.timer
+      register: backup_timer_unit
 
-- name: Rclone config from the vault
-  ansible.builtin.template:
-    src: rclone.conf.j2
-    dest: /etc/lab/backup/rclone.conf
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
+    - name: Stop the backup timer
+      ansible.builtin.systemd:
+        name: lab-backup.timer
+        enabled: false
+        state: stopped
+      when: backup_timer_unit.stat.exists
 
-- name: Backup staging parent
-  ansible.builtin.file:
-    path: /var/lib/lab/backup
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Backup script
-  ansible.builtin.copy:
-    src: lab-backup
-    dest: /usr/local/sbin/lab-backup
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Backup service
-  ansible.builtin.template:
-    src: lab-backup.service.j2
-    dest: /etc/systemd/system/lab-backup.service
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Backup timer
-  ansible.builtin.copy:
-    src: lab-backup.timer
-    dest: /etc/systemd/system/lab-backup.timer
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Enable lab backup timer
-  ansible.builtin.systemd:
-    name: lab-backup.timer
-    daemon_reload: true
-    enabled: true
-    state: started
-
-- name: Backups already in R2
-  ansible.builtin.command:
-    argv:
-      - rclone
-      - lsf
-      - --config
-      - /etc/lab/backup/rclone.conf
-      - --files-only
-      - -R
-      - --max-depth
-      - "2"
-      - "r2:{{ lab_r2_bucket }}/{{ lab_r2_prefix }}/apps"
-  register: backup_objects
-  changed_when: false
-  when: lab_compose_state | dict2items | selectattr('value.deployed') | list | length > 0
-
-- name: First backup when a project is deployed and R2 holds none
-  ansible.builtin.systemd:
-    name: lab-backup.service
-    state: started
-  when:
-    - backup_objects is not skipped
-    - backup_objects.stdout | trim | length == 0
+    - name: Say that backups are off
+      ansible.builtin.debug:
+        msg: "lab_r2_account_id is not a Cloudflare account ID (32 hex digits): backups to R2 are off. Fill vault_r2_* in group_vars/all/vault.yml."
