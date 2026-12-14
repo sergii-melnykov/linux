@@ -1,0 +1,19 @@
+# Fedora policy does not let the modular network daemon (virtnetworkd_t) run
+# /etc/libvirt/hooks/network (virt_hook_t). Under enforcing mode every network
+# hook call then fails, and libvirt refuses to start a guest (port-created).
+# The hook is a bash script that runs /usr/local/sbin/lab-allow-forward.sh, so
+# the daemon also runs /usr/bin/env, bash and that helper (bin_t, shell_exec_t)
+# in its own domain. These rules match the AVC denials seen in permissive mode.
+module lab_libvirt_hook 1.0;
+
+require {
+  type virtnetworkd_t;
+  type virt_hook_t;
+  type bin_t;
+  type shell_exec_t;
+  class file { execute execute_no_trans getattr map open read };
+}
+
+allow virtnetworkd_t virt_hook_t:file { execute execute_no_trans getattr map open read };
+allow virtnetworkd_t bin_t:file { execute execute_no_trans getattr map open read };
+allow virtnetworkd_t shell_exec_t:file { execute execute_no_trans getattr map open read };

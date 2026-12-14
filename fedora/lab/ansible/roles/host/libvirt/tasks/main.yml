@@ -267,6 +267,43 @@
     dest: /etc/libvirt/hooks/network
     mode: "0755"
 
+# Without this module an enforcing host cannot run the hook, and every guest
+# start fails at port-created (exit 126, Permission denied).
+- name: SELinux policy tools
+  ansible.builtin.dnf:
+    name: [checkpolicy, policycoreutils]
+    state: present
+
+- name: Directory for the lab SELinux module
+  ansible.builtin.file:
+    path: /usr/local/share/lab-selinux
+    state: directory
+    mode: "0755"
+
+- name: SELinux module source for the libvirt hook
+  ansible.builtin.copy:
+    src: lab_libvirt_hook.te
+    dest: /usr/local/share/lab-selinux/lab_libvirt_hook.te
+    mode: "0644"
+  register: lab_hook_te
+
+- name: Installed SELinux modules
+  ansible.builtin.command:
+    argv: [semodule, -l]
+  register: lab_semodules
+  changed_when: false
+
+- name: Build and install the SELinux module for the libvirt hook
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd /usr/local/share/lab-selinux
+    checkmodule -M -m -o lab_libvirt_hook.mod lab_libvirt_hook.te
+    semodule_package -o lab_libvirt_hook.pp -m lab_libvirt_hook.mod
+    semodule -i lab_libvirt_hook.pp
+  args:
+    executable: /bin/bash
+  when: lab_hook_te.changed or 'lab_libvirt_hook' not in lab_semodules.stdout_lines
+
 # ansible.posix.firewalld 2.2.2 has no option for policies (ingress and egress
 # zones), so the policy is a permanent firewalld file and a reload applies it.
 - name: firewalld policy docker to libvirt (devcontainers reach the lab VMs)
