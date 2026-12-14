@@ -54,4 +54,3 @@ if command -v kubectl &>/dev/null && kubectl cluster-info &>/dev/null; then
 fi
 
 info "Local dev registry: localhost:${DEV_REGISTRY_PORT} (ctlptl-registry)"
-info "Home k3s on this host may still use :5000 (docker-registry) — separate from minikube dev"

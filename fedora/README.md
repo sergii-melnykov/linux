@@ -19,39 +19,12 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 
 - **Docker Engine** - Container runtime with Docker Compose plugin
 - **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Python**, and the shared Minikube / deploy toolchain: **ctlptl**, pinned **kubectl** / **Helm** (+ **helm-diff** plugin) / **helmfile** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
-- **k3s** - Lightweight Kubernetes binary for home-server production (`27_k3s.sh` installs only; `hostkit cluster up` starts the cluster)
-- **mkcert** - Local TLS CA for `*.local` ingress hostnames
-- **Docker Registry** - Local, app-agnostic image registry (systemd, port 5000, Web UI on port 5080, auto-starts on boot)
-- **hostkit** - Agnostic CLI for k3s cluster bring-up, mkcert/ACME TLS, firewalld exposure, Cloudflare Tunnel
-- **cloudflared** - Cloudflare Tunnel client (opt-in tunnel provisioning via hostkit)
+- **mkcert** - Local TLS CA for the lab (`playbooks/host/mkcert.yml`) and Minikube dev TLS (`26_mkcert.sh`)
 - **jq / yq** - JSON/YAML CLI tools for inspecting deploy artifacts and values files
-
-#### Local Docker Registry
-
-`28_registry.sh` installs a standalone `registry:2` container as a systemd service, plus a
-[Joxit Docker Registry UI](https://github.com/Joxit/docker-registry-ui) container for browsing
-images in the browser. It belongs to no specific project - any tool on this host
-(`docker push`/`pull`, k3s, …) use it at `localhost:5000` today. **Minikube/Tilt** use **`ctlptl-registry` on `:5050`** (see shared Minikube section below).
-
-- Data persisted at `/var/lib/docker-registry/`
-- Auto-starts on boot via `docker-registry.service` and `docker-registry-ui.service`
-- Web UI at `http://localhost:5080` (proxies API calls to avoid CORS issues)
-- Adds `localhost:5000` to `insecure-registries` in `/etc/docker/daemon.json` automatically (HTTP, no TLS) and restarts Docker
-- Override port/name via `REGISTRY_PORT`, `REGISTRY_DATA_DIR`, `REGISTRY_NAME`, `REGISTRY_UI_PORT`, `REGISTRY_UI_NAME` env vars before running the script
-
-```bash
-# Management
-systemctl status docker-registry
-systemctl status docker-registry-ui
-journalctl -u docker-registry -f
-journalctl -u docker-registry-ui -f
-curl http://localhost:5000/v2/
-xdg-open http://localhost:5080   # or open in browser manually
-```
 
 #### Shared local Minikube (multi-repo, Tilt)
 
-One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: **`ctlptl-registry` on `localhost:5050`** (Minikube / Tilt images), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Home k3s** on this laptop may still use **`docker-registry` on `:5000`**; **prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
+One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: **`ctlptl-registry` on `localhost:5050`** (Minikube / Tilt images), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
 
 Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves):
 
@@ -66,7 +39,7 @@ Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md
 
 #### Lab VMs
 
-Planned replacement for **home k3s**, **hostkit** home-cluster, **`docker-registry` on `:5000`**, and Cloudflare Tunnel as a lab exposure path: two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Backup covers only the two public Compose apps on apps-vm: `lab-backup.timer` (03:00, `Persistent=true`) uploads `notebook.sql.gz`, `nadom.sql.gz`, and `nadom-image.tar` to `r2:lab-backup/lab/apps/<timestamp>/`. infra-vm and k3s are not backed up. Expiry (30 days under `lab/`, abort incomplete multipart uploads after 7 days) is a lifecycle rule set once in the Cloudflare dashboard. Acceptance is `playbooks/verify.yml`, the last play of `site.yml`. Phase 9 installs `cloudflared` on apps-vm for `housemaster.od.ua` and `notebook.me1a.fyi`. The dashboard move is still manual. Phase 10 is not done. Spec: [lab/SPEC.md](lab/SPEC.md).
+Replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and host Cloudflare Tunnel (all removed from this repo and the host on 2026-12-14): two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Backup covers only the two public Compose apps on apps-vm: `lab-backup.timer` (03:00, `Persistent=true`) uploads `notebook.sql.gz`, `nadom.sql.gz`, and `nadom-image.tar` to `r2:lab-backup/lab/apps/<timestamp>/`. infra-vm and k3s are not backed up. Expiry (30 days under `lab/`, abort incomplete multipart uploads after 7 days) is a lifecycle rule set once in the Cloudflare dashboard. Acceptance is `playbooks/verify.yml`, the last play of `site.yml`. Phase 9 installs `cloudflared` on apps-vm for `housemaster.od.ua` and `notebook.me1a.fyi`. The dashboard move is still manual. Phase 10 is done. Spec: [lab/SPEC.md](lab/SPEC.md).
 
 The Ubuntu desktop guest `melnykov` is a separate KVM domain, not one of the lab guests. Start, the application icon, and why this is faster than VirtualBox: [docs/how-to-kvm-desktop.md](docs/how-to-kvm-desktop.md).
 
@@ -86,97 +59,6 @@ ansible-playbook playbooks/host/down.yml -K                    # shut down both 
 
 Each play under `playbooks/` still runs alone for a partial change, for example `ansible-playbook playbooks/apps/main.yml --ask-vault-pass`.
 
-#### Kubernetes Deployment (home-server prod)
-
-These scripts install **client tools and host prerequisites** (k3s binary, mise stack, local registry, **hostkit**). They do **not** start k3s — run `sudo hostkit cluster up` after setup. The local registry is provisioned separately and is not app-specific. app-skeleton does not deploy onto this cluster and does not install k3s.
-
-| Script | What it does |
-|--------|--------------|
-| `26_mkcert.sh` | Installs mkcert + nss-tools; runs `mkcert -install` as `$SUDO_USER` |
-| `27_k3s.sh` | Host prep (firewalld, NetworkManager, kernel modules) + k3s binary (not started) |
-| `28_registry.sh` | Local Docker registry + Web UI (systemd, ports 5000/5080, auto-starts on boot) |
-| `30_hostkit.sh` | Installs **hostkit** CLI to `/usr/local/bin` (+ optional **lego** for Let's Encrypt) |
-| `31_cloudflared.sh` | Installs **cloudflared** package (tunnel setup is opt-in via hostkit) |
-
-**After `setup.sh`, start the cluster:**
-
-```bash
-sudo hostkit cluster up    # enable/start k3s, ingress-nginx, metrics-server
-```
-
-**Stable k3s node name (reboot-safe local-path volumes):**
-
-k3s node identity is pinned to `k3s-home` by default (independent of OS hostname) via `/etc/rancher/k3s/config.yaml`. This prevents local-path PVs from becoming unschedulable when the machine hostname changes after reboot.
-
-```bash
-export K3S_NODE_NAME=k3s-home   # optional override (before first cluster up)
-sudo hostkit cluster up
-```
-
-If the cluster was created before node-name pinning or node identity drifted, reset and redeploy (destroys cluster data):
-
-```bash
-sudo hostkit cluster reset --force --up
-```
-
-`hostkit cluster reset --force --up` wipes and recreates the cluster.
-
-**Host prep in `27_k3s.sh`:**
-
-- firewalld: trusts pod/service CIDRs (`10.42.0.0/16`, `10.43.0.0/16`), opens kube API **6443/tcp** (HTTP/HTTPS ingress is via Cloudflare Tunnel / localhost, not host firewalld ports)
-- NetworkManager: ignores `cni0`, `flannel*`, `veth*` interfaces
-- Kernel modules: persists `br_netfilter` and `overlay`
-- k3s resolver: `--resolv-conf=/run/systemd/resolve/resolv.conf`
-- k3s node name: `--node-name=k3s-home` (override with `K3S_NODE_NAME`; canonical config in `/etc/rancher/k3s/config.yaml` after `hostkit cluster up`)
-
-The local registry is already running after `setup.sh` (started by `28_registry.sh`). No VM required — k3s runs as a systemd service on bare metal.
-
-#### Expose a docker-compose app via ingress-nginx
-
-Use **hostkit** to route a docker-compose application (listening on a host port) through the same `ingress-nginx` and Cloudflare Tunnel as regular k8s apps:
-
-```bash
-# Wire myapp (host port 8081) to myapp.example.com via ingress-nginx
-hostkit expose docker-app --name myapp --port 8081 --host myapp.example.com
-
-# With TLS secret and custom namespace
-hostkit expose docker-app --name myapp --port 8081 --host myapp.example.com \
-  --tls-secret myapp-tls --namespace apps
-
-# Remove the generated Service/Endpoints/Ingress
-hostkit expose docker-app --name myapp --port 8081 --host myapp.example.com --remove
-```
-
-Requirements:
-- k3s cluster running with ingress-nginx (`sudo hostkit cluster up`)
-- docker-compose app must listen on `0.0.0.0:PORT`, not `127.0.0.1` only
-- Add the hostname to your Cloudflare Tunnel (`hostkit tunnel install --hostname ...`)
-
-Local test before tunnel:
-
-```bash
-curl -vk --resolve myapp.example.com:443:127.0.0.1 https://myapp.example.com/
-```
-
-#### hostkit — cluster, TLS, tunnels
-
-Installed by `30_hostkit.sh` to `/usr/local/bin/hostkit`. App-agnostic; any project on this host can use it.
-
-| Command | Purpose |
-|---------|---------|
-| `hostkit cluster up` | Start k3s, configure registry mirror, install ingress-nginx + metrics-server |
-| `hostkit cert local` | mkcert for internal/LAN hostnames → optional k8s TLS secret |
-| `hostkit cert acme` | Let's Encrypt via Porkbun DNS-01 (requires `/etc/hostkit/acme.env`) |
-| `hostkit cert ingress-default` | ingress-nginx catch-all cert for HTTPS by IP |
-| `hostkit expose docker-app` | Wire docker-compose app (host port) into ingress-nginx |
-| `hostkit tunnel install` | cloudflared systemd service (token or config mode) |
-
-**Cloudflare Tunnel** (after `31_cloudflared.sh`):
-
-```bash
-sudo hostkit tunnel install --token YOUR_TUNNEL_TOKEN
-```
-
 ### Applications
 
 - **Google Chrome** - Web browser
@@ -195,7 +77,6 @@ sudo hostkit tunnel install --token YOUR_TUNNEL_TOKEN
 
 - **NVIDIA Drivers** - Automatic detection and installation for NVIDIA GPUs
 - **GPU Application Config** - Configures Chrome and VS Code to use discrete GPU
-- **Qdrant** - Vector database with FastEmbed GPU-accelerated embeddings (auto-starts on boot)
 
 ### Security
 
@@ -233,7 +114,7 @@ ansible-playbook workstation.yml --ask-become-pass
 
 One group: `ansible-playbook workstation.yml --ask-become-pass --tags docker`.
 
-Tags: `update`, `rpm_fusion`, `tools`, `git`, `vscode`, `chrome`, `docker`, `viber`, `telegram`, `nvidia`, `wireshark`, `mkcert`, `cloudflared`. The `nvidia` tag also enables RPM Fusion. Skip the full upgrade with `--skip-tags update`. Log out and back in after the `docker` or `wireshark` tags so the new group membership applies.
+Tags: `update`, `rpm_fusion`, `tools`, `git`, `vscode`, `chrome`, `docker`, `viber`, `telegram`, `nvidia`, `wireshark`, `mkcert`. The `nvidia` tag also enables RPM Fusion. Skip the full upgrade with `--skip-tags update`. Log out and back in after the `docker` or `wireshark` tags so the new group membership applies.
 
 ### Upgrade container / K8s toolchain
 
@@ -269,12 +150,7 @@ The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired 
 15. **22_terminal.sh** - Terminal customization
 16. **23_wireshark.sh** - Network analyzer
 17. **24_rtk.sh** - RTK tooling
-18. **25_qdrant.sh** - Vector database with GPU-accelerated FastEmbed embeddings
-19. **26_mkcert.sh** - Local TLS CA for production ingress
-20. **27_k3s.sh** - k3s binary + host prep for home-server cluster
-21. **28_registry.sh** - Local Docker registry + Web UI (systemd, auto-starts on boot)
-22. **30_hostkit.sh** - hostkit CLI (cluster, TLS, exposure)
-23. **31_cloudflared.sh** - Cloudflare Tunnel client
+18. **26_mkcert.sh** - Local TLS CA (lab, Minikube)
 
 ---
 
@@ -282,7 +158,7 @@ The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired 
 
 ### Modular Design
 
-Setup scripts live in `scripts/setup/` and run via `setup.sh` in numeric order. Operational tasks (start cluster, TLS, tunnels) use **hostkit** after setup.
+Setup scripts live in `scripts/setup/` and run via `setup.sh` in numeric order.
 
 You can:
 
@@ -350,12 +226,7 @@ helmfile version
 tilt version
 ctlptl version
 minikube version
-k3s --version          # binary installed; cluster not started until: sudo hostkit cluster up
 mkcert -CAROOT         # should point to ~/.local/share/mkcert (not /root)
-systemctl status docker-registry      # local registry, should be active/running
-systemctl status docker-registry-ui   # Web UI, should be active/running
-curl http://localhost:5000/v2/        # should return {}
-curl http://localhost:5080/           # registry Web UI
 jq --version
 yq --version
 

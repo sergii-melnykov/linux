@@ -13,7 +13,7 @@ Everything is under `linux/fedora/lab/`: the spec, and one Ansible tree `ansible
 - `roles/common`: `tls`, `backup`, and `upgrades`.
 - `playbooks/site.yml`, `playbooks/verify.yml`: the single run and the acceptance play.
 
-`roles_path` searches the five role directories, so a play names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are; the README marks the deprecated ones.
+`roles_path` searches the five role directories, so a play names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are.
 
 ## The single run
 

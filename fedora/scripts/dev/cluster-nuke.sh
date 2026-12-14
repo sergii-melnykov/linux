@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Delete the shared Minikube cluster and ctlptl-registry (:5050). Affects every repo on this host.
-# Does not touch host :5000 docker-registry (home k3s) or any remote prod registry.
+# Does not touch any remote prod registry.
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH= builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,7 +18,7 @@ confirm() {
     exit 1
   fi
   echo ""
-  warn "Deletes shared Minikube and ${REGISTRY_NAME} (:5050) for ALL repos. Legacy :5000 docker-registry is not touched."
+  warn "Deletes shared Minikube and ${REGISTRY_NAME} (:5050) for ALL repos."
   read -r -p "Type 'nuke' to continue: " answer
   if [[ "${answer}" != "nuke" ]]; then
     info "Aborted."
