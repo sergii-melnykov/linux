@@ -202,13 +202,33 @@
     group: root
     mode: "0644"
 
+- name: Read the Gitea pull login
+  delegate_to: infra-vm
+  ansible.builtin.slurp:
+    src: /etc/lab/gitea-pull.env
+  register: gitea_pull_env
+  no_log: true
+
+- name: Pull secret content
+  vars:
+    pull: "{{ dict((gitea_pull_env.content | b64decode).splitlines() | select('search', '=') | map('split', '=', 1)) }}"
+  ansible.builtin.set_fact:
+    lab_pull_dockerconfig:
+      auths:
+        git.lab.local:
+          username: "{{ pull.GITEA_PULL_USER }}"
+          password: "{{ pull.GITEA_PULL_TOKEN }}"
+          auth: "{{ (pull.GITEA_PULL_USER ~ ':' ~ pull.GITEA_PULL_TOKEN) | b64encode }}"
+  no_log: true
+
 - name: CI access manifest
   ansible.builtin.template:
     src: ci-access.yaml.j2
     dest: /etc/rancher/k3s/ci-access.yaml
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
+  no_log: true
 
 - name: Apply CI access
   ansible.builtin.command:
@@ -220,21 +240,57 @@
       - /etc/rancher/k3s/ci-access.yaml
   register: ci_access_apply
   changed_when: ci_access_apply.stdout is search('created|configured')
+  no_log: true
 
-- name: Read the CI ServiceAccount token
+# Phase 21: one ServiceAccount lab-ci served every namespace. Remove it and its bindings.
+- name: Remove the old lab-ci bindings
   ansible.builtin.command:
     argv:
       - /usr/local/bin/k3s
       - kubectl
       - --namespace
-      - lab-ci
+      - "{{ item.0 ~ item.1 }}"
+      - delete
+      - rolebinding
+      - lab-ci-admin
+      - lab-ci-cnpg
+      - --ignore-not-found
+  loop: "{{ lab_k3s_apps | product(['', '-staging']) | list }}"
+  register: old_bindings
+  changed_when: old_bindings.stdout is search('deleted')
+
+- name: Remove the old lab-ci namespace
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, delete, namespace, lab-ci, --ignore-not-found]
+  register: old_ci_ns
+  changed_when: old_ci_ns.stdout is search('deleted')
+
+- name: CI ServiceAccounts of each app
+  ansible.builtin.set_fact:
+    lab_ci_accounts: "{{ (lab_ci_accounts | default([])) + [{'app': item.0, 'ns': item.0 ~ item.1.suffix, 'sa': item.1.sa, 'key': item.1.key}] }}"
+  loop: "{{ lab_k3s_apps | product(lab_ci_envs) | list }}"
+  vars:
+    lab_ci_envs:
+      - { suffix: "-staging", sa: ci-staging, key: KUBECONFIG_STAGING }
+      - { suffix: "", sa: ci-prod, key: KUBECONFIG_PROD }
+
+- name: Read the CI ServiceAccount tokens
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - --namespace
+      - "{{ item.ns }}"
       - get
       - secret
-      - lab-ci-token
+      - "{{ item.sa }}-token"
       - -o
       - jsonpath={.data.token}
-  register: ci_token
-  until: ci_token.rc == 0 and (ci_token.stdout | length) > 0
+  loop: "{{ lab_ci_accounts }}"
+  loop_control:
+    label: "{{ item.ns }}/{{ item.sa }}"
+  register: ci_tokens
+  until: ci_tokens.rc == 0 and (ci_tokens.stdout | length) > 0
   retries: 30
   delay: 2
   changed_when: false
@@ -245,28 +301,28 @@
     src: /var/lib/rancher/k3s/server/tls/server-ca.crt
   register: apps_server_ca
 
-# Job containers run as a non-root user and read this file through a bind
-# mount, so it stays world-readable on infra-vm. It holds only the lab-ci token.
-- name: Install the runner kubeconfig on infra-vm
-  delegate_to: infra-vm
-  ansible.builtin.template:
-    src: runner-kubeconfig.j2
-    dest: /etc/lab/runner/kubeconfig
-    owner: root
-    group: root
-    mode: "0644"
-  register: runner_kubeconfig
+- name: Kubeconfig of each CI ServiceAccount
+  ansible.builtin.set_fact:
+    lab_kube_secrets: >-
+      {{ (lab_kube_secrets | default({})) | combine({item.item.app: {item.item.key: {'value':
+         lookup('ansible.builtin.template', 'ci-kubeconfig.j2',
+                template_vars={'ci_sa': item.item.sa, 'ci_ns': item.item.ns, 'ci_token': item.stdout | b64decode})}}},
+         recursive=True) }}
+  loop: "{{ ci_tokens.results }}"
+  loop_control:
+    label: "{{ item.item.ns }}/{{ item.item.sa }}"
   no_log: true
 
-# The file is bind-mounted by path; a new inode is visible only after recreate.
-- name: Recreate Act Runner after a kubeconfig change
+# Repository secrets KUBECONFIG_STAGING and KUBECONFIG_PROD of lab/<app>, under the
+# fingerprint rule: a rebuilt apps-vm writes new ones, a repeated run writes nothing.
+- name: Kubeconfig secrets in the app repositories
   delegate_to: infra-vm
   ansible.builtin.command:
     argv:
-      - docker-compose
-      - -f
-      - /etc/lab/runner/compose.yml
-      - up
-      - -d
-      - --force-recreate
-  when: runner_kubeconfig.changed
+      - python3
+      - /etc/lab/hostaccess/lab-secrets.py
+  environment:
+    LAB_SECRETS_SPEC: "{{ {'org': lab_gitea_org, 'create_repos': lab_k3s_apps, 'repo_secrets': lab_kube_secrets} | to_json }}"
+  register: kube_secrets
+  changed_when: "'changed' in (kube_secrets.stdout_lines | default([]))"
+  no_log: true

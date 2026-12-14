@@ -5,8 +5,9 @@ lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
 lab_r2_bucket: lab-backup
 lab_r2_prefix: lab
 # k3s apps that CI may deploy. Each name gets namespaces <app> and <app>-staging,
-# Pod Security baseline, and RoleBindings for ServiceAccount lab-ci/lab-ci.
-# Removing a name does not delete its namespaces.
+# Pod Security baseline, a NetworkPolicy, ServiceAccounts ci-staging and ci-prod,
+# pull secret gitea, repository lab/<app> when missing, and repository secrets
+# KUBECONFIG_STAGING and KUBECONFIG_PROD. Removing a name deletes nothing.
 lab_k3s_apps:
   - parsing-platform
   - app-skeleton

@@ -1,11 +1,11 @@
 ---
 # Sets lab_compose_state: which Compose projects have their APP_TAG images in
 # Gitea Packages. Shared by this role and playbooks/verify.yml.
-- name: Read the Gitea CI registry login
+- name: Read the Gitea pull login
   ansible.builtin.slurp:
-    src: /etc/lab/gitea-ci.env
+    src: /etc/lab/gitea-pull.env
   delegate_to: infra-vm
-  register: gitea_ci_env
+  register: gitea_pull_env
   no_log: true
 
 - name: Check Compose images in Gitea Packages
@@ -13,7 +13,7 @@
     cmd: compose-state.py {{ lab_compose_projects | to_json | quote }}
     executable: python3
   environment:
-    LAB_REG_ENV: "{{ gitea_ci_env.content | b64decode }}"
+    LAB_REG_ENV: "{{ gitea_pull_env.content | b64decode }}"
   register: compose_state_raw
   changed_when: false
 

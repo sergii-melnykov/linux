@@ -36,7 +36,7 @@ Two Gitea Act Runners on ci-vm, registered to organization `lab` by the ci play.
 
 Build and deploy are `.gitea/workflows/deploy.yml` through `workflow_dispatch`, on runner `lab-release`:
 
-- Input `deploy` defaults to false: the run pushes `git.lab.local/lab/<image>:<git sha>` and does not SSH.
+- Input `deploy` defaults to false: the run builds the images of the repository's `docker-bake.hcl` on the lab BuildKit, pushes `git.lab.local/lab/<image>:<git sha>`, and does not SSH.
 - With `deploy` true, the run does SSH `deploy@192.168.130.20` with the project name and the sha. `DEPLOY_SSH_KEY` is used only then.
 - User `deploy` is not in group `docker` and has no shell access. Its `authorized_keys` line is `restrict` with a forced command, `/usr/local/sbin/lab-compose-deploy`, a root-owned script run through one `sudoers` line. The script accepts project `nadom` or `notebook` and a 40-character hex sha, sets `APP_TAG`, and runs `docker-compose pull` and `up -d`. Nothing else can be asked over that key.
 - A push to `main` does not start the workflow.

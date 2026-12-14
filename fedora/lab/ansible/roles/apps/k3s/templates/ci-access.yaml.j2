@@ -1,29 +1,8 @@
-# CI deploy access. lab-ci is admin only inside the listed app namespaces.
-# It cannot create namespaces, touch kube-system, or read cluster-scoped objects.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: lab-ci
-  labels:
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/enforce-version: latest
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: lab-ci
-  namespace: lab-ci
-automountServiceAccountToken: false
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: lab-ci-token
-  namespace: lab-ci
-  annotations:
-    kubernetes.io/service-account.name: lab-ci
-type: kubernetes.io/service-account-token
----
+# CI deploy access (spec/ci-deploy.md, k3s app deploy). Managed by Ansible.
+# Per app: ServiceAccount ci-staging in <app>-staging and ci-prod in <app>, each
+# admin only in its own namespace. A staging token cannot touch prod. Neither can
+# create namespaces, touch kube-system, or read cluster-scoped objects.
+# Pull secret gitea holds the token of Gitea user pull, which reads packages only.
 # The stock admin role does not cover CloudNativePG resources.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -34,7 +13,7 @@ rules:
     resources: ["*"]
     verbs: ["*"]
 {% for app in lab_k3s_apps %}
-{% for ns in [app, app ~ '-staging'] %}
+{% for ns, sa in [(app ~ '-staging', 'ci-staging'), (app, 'ci-prod')] %}
 ---
 apiVersion: v1
 kind: Namespace
@@ -47,10 +26,26 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ sa }}
+  namespace: {{ ns }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ sa }}-token
+  namespace: {{ ns }}
+  annotations:
+    kubernetes.io/service-account.name: {{ sa }}
+type: kubernetes.io/service-account-token
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: lab-ci-admin
+  name: ci-admin
   namespace: {{ ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -58,13 +53,13 @@ roleRef:
   name: admin
 subjects:
   - kind: ServiceAccount
-    name: lab-ci
-    namespace: lab-ci
+    name: {{ sa }}
+    namespace: {{ ns }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: lab-ci-cnpg
+  name: ci-cnpg
   namespace: {{ ns }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -72,8 +67,17 @@ roleRef:
   name: lab-ci-cnpg
 subjects:
   - kind: ServiceAccount
-    name: lab-ci
-    namespace: lab-ci
+    name: {{ sa }}
+    namespace: {{ ns }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gitea
+  namespace: {{ ns }}
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: {{ lab_pull_dockerconfig | to_json | b64encode }}
 ---
 # Ingress only from the same namespace, Traefik, and the CloudNativePG operator
 # (status and 5432). Staging of one app cannot reach prod of another.

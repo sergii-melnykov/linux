@@ -16,14 +16,42 @@
     name: deploy
     state: present
 
+# deploy is not in group docker and has no shell access: its key runs only
+# /usr/local/sbin/lab-compose-deploy (spec/ci-deploy.md, Compose apps).
 - name: Deploy user
   ansible.builtin.user:
     name: deploy
     group: deploy
-    groups: docker
-    append: true
+    groups: ""
+    append: false
     shell: /bin/bash
     create_home: true
+    password_lock: true
+
+# Older deploy workflows logged deploy in to Gitea with the ci token.
+- name: Remove the Docker login of deploy
+  ansible.builtin.file:
+    path: /home/deploy/.docker
+    state: absent
+
+- name: Compose deploy command
+  ansible.builtin.copy:
+    src: lab-compose-deploy
+    dest: /usr/local/sbin/lab-compose-deploy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deploy runs the deploy command as root, and nothing else
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (roles/apps/compose).
+      deploy ALL=(root) NOPASSWD: /usr/local/sbin/lab-compose-deploy
+    dest: /etc/sudoers.d/lab-compose-deploy
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
 
 - name: Deploy public key from infra-vm
   delegate_to: infra-vm
@@ -32,11 +60,13 @@
     src: /etc/lab/hostaccess/deploy.pub
   register: deploy_pub
 
-- name: Deploy SSH key
+- name: Deploy SSH key with its forced command
   ansible.builtin.authorized_key:
     user: deploy
     state: present
+    exclusive: true
     key: "{{ deploy_pub.content | b64decode }}"
+    key_options: restrict,command="/usr/local/sbin/lab-compose-deploy"
 
 - name: Compose directories
   ansible.builtin.file:
@@ -112,12 +142,13 @@
         path.write_text("\n".join(lines))
   no_log: true
 
+# Only root writes APP_TAG now, through the deploy command.
 - name: Env file mode
   ansible.builtin.file:
     path: "{{ item }}"
     owner: root
-    group: deploy
-    mode: "0660"
+    group: root
+    mode: "0600"
   loop:
     - /etc/lab/nadom.env
     - /etc/lab/notebook.env
@@ -185,8 +216,8 @@
     src: "{{ lookup('env', 'HOME') }}/projects/notebook/deploy/backup.env"
     dest: /etc/lab/notebook-backup.env
     owner: root
-    group: deploy
-    mode: "0640"
+    group: root
+    mode: "0600"
 
 - name: Registry name on the guest
   ansible.builtin.blockinfile:
@@ -300,7 +331,8 @@
 - name: Which Compose projects have their images
   ansible.builtin.include_tasks: images.yml
 
-- name: Log Docker in to Gitea Packages as the CI user
+# Only the token of Gitea user pull is on apps-vm: it reads packages and writes nothing.
+- name: Log Docker in to Gitea Packages as the pull user
   ansible.builtin.command:
     argv:
       - python3
@@ -313,13 +345,13 @@
             if "=" in line
         )
         subprocess.run(
-            ["docker", "login", "git.lab.local", "--username", vals["GITEA_CI_USER"], "--password-stdin"],
-            input=vals["GITEA_CI_TOKEN"],
+            ["docker", "login", "git.lab.local", "--username", vals["GITEA_PULL_USER"], "--password-stdin"],
+            input=vals["GITEA_PULL_TOKEN"],
             text=True,
             check=True,
         )
   environment:
-    LAB_REG_ENV: "{{ gitea_ci_env.content | b64decode }}"
+    LAB_REG_ENV: "{{ gitea_pull_env.content | b64decode }}"
   no_log: true
   changed_when: false
 

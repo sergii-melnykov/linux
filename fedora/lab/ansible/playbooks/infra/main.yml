@@ -23,9 +23,36 @@
     - verdaccio
     - kellnr
     - zot
-    - runner
     - hostaccess
   post_tasks:
+    # No runner on infra-vm (phase 21): the runners live on ci-vm. Remove the old
+    # privileged Docker-in-Docker runner, its volumes, and its files. hostaccess
+    # removed it from Gitea.
+    - name: Old runner compose file
+      ansible.builtin.stat:
+        path: /etc/lab/runner/compose.yml
+      register: old_runner
+
+    - name: Stop the old runner and drop its volumes
+      ansible.builtin.command:
+        argv:
+          - docker-compose
+          - -f
+          - /etc/lab/runner/compose.yml
+          - down
+          - --volumes
+          - --remove-orphans
+      when: old_runner.stat.exists
+      changed_when: true
+
+    - name: Remove the old runner files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/lab/runner
+        - /etc/lab/runner.env
+
     # infra-vm is not backed up (spec/backup.md). Remove what older runs installed,
     # including the R2 key.
     - name: Stop the old backup timer

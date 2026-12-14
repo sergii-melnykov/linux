@@ -77,7 +77,7 @@
   register: compose_up
   changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
 
-- name: Ensure Gitea admin, organization, and ci user
+- name: Ensure Gitea admin, organization, and the ci and pull users
   ansible.builtin.command:
     argv:
       - python3
@@ -86,6 +86,7 @@
     LAB_GITEA_ORG: "{{ lab_gitea_org }}"
     LAB_ADMIN_USER: "{{ lab_admin_user }}"
     LAB_CI_USER: "{{ lab_ci_user }}"
+    LAB_PULL_USER: "{{ lab_pull_user }}"
   register: gitea_identity
   changed_when: "'changed' in (gitea_identity.stdout_lines | default([]))"
   no_log: true

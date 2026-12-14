@@ -12,15 +12,22 @@
     group: root
     mode: "0755"
 
-- name: Organization secret script
+- name: Gitea secrets script
   ansible.builtin.copy:
-    src: ensure-org-secrets.py
-    dest: /etc/lab/hostaccess/ensure-org-secrets.py
+    src: lab-secrets.py
+    dest: /etc/lab/hostaccess/lab-secrets.py
     owner: root
     group: root
     mode: "0755"
 
-- name: Deploy SSH key pair for CI (private half stays on this guest and in the org secret)
+- name: Remove the old organization secret script
+  ansible.builtin.file:
+    path: /etc/lab/hostaccess/ensure-org-secrets.py
+    state: absent
+
+# The private half stays on this guest and in the DEPLOY_SSH_KEY repository secret
+# of each Compose app. On apps-vm the key runs one forced command.
+- name: Deploy SSH key pair for CI
   ansible.builtin.command:
     argv:
       - ssh-keygen
@@ -35,20 +42,34 @@
       - /etc/lab/hostaccess/deploy
     creates: /etc/lab/hostaccess/deploy
 
-- name: Ensure organization secrets
+# Fingerprint rule: a secret is written only when it is missing or its source
+# changed (spec/registries-auth.md). The k3s kubeconfig secrets come from the apps play.
+- name: Repositories, organization secrets, deploy keys, and the old runner
   ansible.builtin.command:
     argv:
       - python3
-      - /etc/lab/hostaccess/ensure-org-secrets.py
+      - /etc/lab/hostaccess/lab-secrets.py
   environment:
-    LAB_GITEA_ORG: "{{ lab_gitea_org }}"
-    LAB_ORG_SECRETS: "{{ lab_org_secrets | join(',') }}"
-  register: org_secrets
-  changed_when: "'changed' in (org_secrets.stdout_lines | default([]))"
+    LAB_SECRETS_SPEC: "{{ lab_secrets_spec | to_json }}"
+  vars:
+    lab_secret_sources:
+      REGISTRY_TOKEN: { env: [/etc/lab/gitea-ci.env, GITEA_CI_TOKEN] }
+      NPM_TOKEN: { env: [/etc/lab/verdaccio-publish.env, VERDACCIO_TOKEN_ci] }
+      NPM_LAB_TOKEN: { env: [/etc/lab/verdaccio-publish.env, VERDACCIO_TOKEN_ci] }
+      CARGO_TOKEN: { env: [/etc/lab/kellnr-ci.env, KELLNR_CI_TOKEN] }
+    lab_secrets_spec:
+      org: "{{ lab_gitea_org }}"
+      create_repos: "{{ lab_k3s_apps + lab_compose_repos }}"
+      org_secrets: "{{ dict(lab_org_secrets | zip(lab_org_secrets | map('extract', lab_secret_sources))) }}"
+      remove_org_secrets: [DEPLOY_SSH_KEY]
+      repo_secrets: "{{ dict(lab_compose_repos | product([{'DEPLOY_SSH_KEY': {'file': '/etc/lab/hostaccess/deploy'}}])) }}"
+      remove_runners: [infra-vm]
+  register: lab_secrets
+  changed_when: "'changed' in (lab_secrets.stdout_lines | default([]))"
   no_log: true
   retries: 12
   delay: 5
-  until: org_secrets.rc == 0
+  until: lab_secrets.rc == 0
 
 - name: Read Gitea admin env
   ansible.builtin.slurp:

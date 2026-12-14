@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Create the Gitea admin, the ci user, organization lab, and the ci team once."""
+"""Create the Gitea admin, the ci and pull users, organization lab, and its teams once.
 
+The ci token is rotated once (marker CI_ROTATED): the token issued before phase 21
+was stored as a pull secret in app namespaces.
+"""
+
+import base64
 import json
 import os
 import pathlib
@@ -12,15 +17,21 @@ import urllib.request
 
 ADMIN_ENV = pathlib.Path("/etc/lab/gitea-admin.env")
 CI_ENV = pathlib.Path("/etc/lab/gitea-ci.env")
+PULL_ENV = pathlib.Path("/etc/lab/gitea-pull.env")
+CI_ROTATED = pathlib.Path("/etc/lab/gitea-ci-token-rotated")
+CI_TOKEN_OLD = "lab-ci"
+CI_TOKEN_NEW = "lab-ci-2"
 COMPOSE = "/etc/lab/gitea/compose.yml"
 ADMIN_SCOPES = "write:repository,write:package,write:organization"
 CI_SCOPES = "write:package"
+PULL_SCOPES = "read:package"
 
 
 def main():
     org = os.environ["LAB_GITEA_ORG"]
     admin = os.environ["LAB_ADMIN_USER"]
     ci = os.environ["LAB_CI_USER"]
+    pull = os.environ["LAB_PULL_USER"]
     changed = False
     listed = gitea("admin", "user", "list")
     if listed.returncode != 0:
@@ -31,8 +42,10 @@ def main():
         sys.exit(f"user {org} already exists; not deleting it")
     admin_env = read_env(ADMIN_ENV)
     ci_env = read_env(CI_ENV)
+    pull_env = read_env(PULL_ENV)
     changed |= ensure_user(names, admin, admin_env, "GITEA_ADMIN_PASSWORD", True)
     changed |= ensure_user(names, ci, ci_env, "GITEA_CI_PASSWORD", False)
+    changed |= ensure_user(names, pull, pull_env, "GITEA_PULL_PASSWORD", False)
     changed |= ensure_token(
         admin_env,
         "GITEA_ADMIN_TOKEN",
@@ -40,9 +53,11 @@ def main():
         "lab-admin",
         ADMIN_SCOPES,
     )
-    changed |= ensure_token(ci_env, "GITEA_CI_TOKEN", ci, "lab-ci", CI_SCOPES)
+    changed |= ensure_ci_token(ci_env, ci)
+    changed |= ensure_token(pull_env, "GITEA_PULL_TOKEN", pull, "lab-pull", PULL_SCOPES)
     admin_env["GITEA_ADMIN_USER"] = admin
     ci_env["GITEA_CI_USER"] = ci
+    pull_env["GITEA_PULL_USER"] = pull
     changed |= write_env(
         ADMIN_ENV,
         ("GITEA_ADMIN_USER", "GITEA_ADMIN_PASSWORD", "GITEA_ADMIN_TOKEN"),
@@ -53,8 +68,19 @@ def main():
         ("GITEA_CI_USER", "GITEA_CI_PASSWORD", "GITEA_CI_TOKEN"),
         ci_env,
     )
-    changed |= ensure_org(org, admin_env["GITEA_ADMIN_TOKEN"])
-    changed |= ensure_team(org, ci, admin_env["GITEA_ADMIN_TOKEN"])
+    changed |= write_env(
+        PULL_ENV,
+        ("GITEA_PULL_USER", "GITEA_PULL_PASSWORD", "GITEA_PULL_TOKEN"),
+        pull_env,
+    )
+    if not CI_ROTATED.exists():
+        CI_ROTATED.write_text("REGISTRY_TOKEN rotated once; do not rotate again.\n")
+        CI_ROTATED.chmod(0o600)
+        changed = True
+    token = admin_env["GITEA_ADMIN_TOKEN"]
+    changed |= ensure_org(org, token)
+    changed |= ensure_team(org, "ci", ci, token, "Publish packages", "write")
+    changed |= ensure_team(org, "pull", pull, token, "Read packages", "read")
     print("changed" if changed else "unchanged")
 
 
@@ -119,6 +145,22 @@ def ensure_token(env, key, username, token_name, scopes):
     return True
 
 
+def ensure_ci_token(env, username):
+    """Issue the ci token, or rotate the pre-phase-21 token once."""
+    if env.get("GITEA_CI_TOKEN") and CI_ROTATED.exists():
+        return False
+    password = env["GITEA_CI_PASSWORD"]
+    names = {item["name"] for item in api_basic("GET", f"/api/v1/users/{username}/tokens", username, password)}
+    # A half-finished earlier rotation left lab-ci-2 without its value on disk.
+    if CI_TOKEN_NEW in names:
+        api_basic("DELETE", f"/api/v1/users/{username}/tokens/{CI_TOKEN_NEW}", username, password)
+    env.pop("GITEA_CI_TOKEN", None)
+    ensure_token(env, "GITEA_CI_TOKEN", username, CI_TOKEN_NEW, CI_SCOPES)
+    if CI_TOKEN_OLD in names:
+        api_basic("DELETE", f"/api/v1/users/{username}/tokens/{CI_TOKEN_OLD}", username, password)
+    return True
+
+
 def ensure_org(org, token):
     current = api("GET", f"/api/v1/orgs/{org}", token, missing_ok=True)
     if current is not None:
@@ -127,25 +169,25 @@ def ensure_org(org, token):
     return True
 
 
-def ensure_team(org, ci, token):
+def ensure_team(org, name, member, token, description, packages):
     teams = api("GET", f"/api/v1/orgs/{org}/teams", token)
     for team in teams:
-        if team.get("name") == "ci":
+        if team.get("name") == name:
             return False
     created = api(
         "POST",
         f"/api/v1/orgs/{org}/teams",
         token,
         {
-            "name": "ci",
-            "description": "Publish packages",
+            "name": name,
+            "description": description,
             "includes_all_repositories": False,
             "can_create_org_repo": False,
             "permission": "read",
-            "units_map": {"repo.packages": "write"},
+            "units_map": {"repo.packages": packages},
         },
     )
-    api("PUT", f"/api/v1/teams/{created['id']}/members/{ci}", token)
+    api("PUT", f"/api/v1/teams/{created['id']}/members/{member}", token)
     return True
 
 
@@ -222,6 +264,23 @@ def api(method, path, token, body=None, missing_ok=False):
     if not raw:
         return {}
     return json.loads(raw)
+
+
+def api_basic(method, path, username, password):
+    basic = base64.b64encode(f"{username}:{password}".encode()).decode()
+    request = urllib.request.Request(
+        f"http://{container_ip()}:3000{path}",
+        method=method,
+        headers={"authorization": "Basic " + basic, "accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")
+        sys.stderr.write(f"{method} {path} failed: {exc.code} {detail}\n")
+        sys.exit(1)
+    return json.loads(raw) if raw else {}
 
 
 def read_env(path):

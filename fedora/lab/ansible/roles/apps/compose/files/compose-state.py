@@ -2,7 +2,7 @@
 """Report which Compose projects can start: their APP_TAG images exist in Gitea Packages.
 
 Input: argv[1] is JSON {"<project>": {"images": [...]}}. Registry user and token come
-from LAB_REG_ENV, the text of /etc/lab/gitea-ci.env on infra-vm. Output: JSON {"<project>": {"deployed": bool,
+from LAB_REG_ENV, the text of /etc/lab/gitea-pull.env on infra-vm. Output: JSON {"<project>": {"deployed": bool,
 "tag": str, "missing": [...]}}. Read-only: HEAD on manifests, no pull.
 """
 
@@ -81,8 +81,8 @@ def manifest_exists(ctx, image, tag, user, token):
 def main():
     projects = json.loads(sys.argv[1])
     login = read_env(os.environ["LAB_REG_ENV"])
-    user = login["GITEA_CI_USER"]
-    token = login["GITEA_CI_TOKEN"]
+    user = login["GITEA_PULL_USER"]
+    token = login["GITEA_PULL_TOKEN"]
     ctx = ssl.create_default_context(cafile=CA)
     result = {}
     for project, spec in projects.items():
