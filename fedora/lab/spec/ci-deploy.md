@@ -39,7 +39,7 @@ For new workloads only. One chart in the application repository, two releases on
 | | Prod | Staging |
 | --- | --- | --- |
 | Namespace | `<app>` | `<app>-staging` |
-| Public host (customer client and API) | `https://<app>.apps.me1a.fyi` | `https://<app>.staging.apps.me1a.fyi` |
+| Public host (customer client and API) | `https://<app>.me1a.fyi` | `https://staging-<app>.me1a.fyi` |
 | Lab host, customer | `<prefix>-customer.192.168.130.20.sslip.io` | `<prefix>-staging-customer.192.168.130.20.sslip.io` |
 | Lab host, admin, docs, sandbox, dbgate | `<prefix>-<role>.192.168.130.20.sslip.io` | `<prefix>-staging-<role>.192.168.130.20.sslip.io` |
 

@@ -34,7 +34,7 @@ Anonymous read is limited by source address: Caddy refuses apps-vm on npm and ca
 
 ## Organization secrets
 
-Organization `lab` holds Actions secrets `REGISTRY_TOKEN`, `NPM_TOKEN`, `NPM_LAB_TOKEN`, and `CARGO_TOKEN`. The play writes each once and does not overwrite it. `NPM_LAB_TOKEN` is the same Verdaccio `ci` token as `NPM_TOKEN`; the lab publish workflow reads `NPM_LAB_TOKEN`. CI tokens stay off the laptop.
+Organization `lab` holds Actions secrets `REGISTRY_TOKEN`, `NPM_TOKEN`, `NPM_LAB_TOKEN`, `CARGO_TOKEN`, and `DEPLOY_SSH_KEY`. The play writes each once and does not overwrite it. `NPM_LAB_TOKEN` is the same Verdaccio `ci` token as `NPM_TOKEN`; the lab publish workflow reads `NPM_LAB_TOKEN`. CI tokens stay off the laptop.
 
 ## Host client files
 

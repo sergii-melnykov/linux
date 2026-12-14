@@ -10,7 +10,8 @@ import urllib.error
 import urllib.request
 
 COMPOSE = "/etc/lab/gitea/compose.yml"
-WANTED = ("REGISTRY_TOKEN", "NPM_TOKEN", "NPM_LAB_TOKEN", "CARGO_TOKEN")
+WANTED = ("REGISTRY_TOKEN", "NPM_TOKEN", "NPM_LAB_TOKEN", "CARGO_TOKEN", "DEPLOY_SSH_KEY")
+DEPLOY_KEY = "/etc/lab/hostaccess/deploy"
 
 
 def missing_secrets(existing, wanted):
@@ -36,6 +37,7 @@ def main():
         "NPM_TOKEN": verdaccio["VERDACCIO_TOKEN_ci"],
         "NPM_LAB_TOKEN": verdaccio["VERDACCIO_TOKEN_ci"],
         "CARGO_TOKEN": kellnr_ci["KELLNR_CI_TOKEN"],
+        "DEPLOY_SSH_KEY": pathlib.Path(DEPLOY_KEY).read_text(),
     }
     token = admin["GITEA_ADMIN_TOKEN"]
     listed = api("GET", f"/api/v1/orgs/{org}/actions/secrets", token)

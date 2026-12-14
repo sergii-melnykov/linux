@@ -29,7 +29,8 @@ table inet lab_guest {
     ct state established,related accept
 
     # Inbound from the lab network: only the host, only Traefik.
-    iifname $UPLINK ct status dnat ct original proto-dst { 80, 443 } ip saddr $HOST accept
+    # nft 1.0.6 (Debian 12) needs the l4proto to type ct original proto-dst.
+    iifname $UPLINK ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } ip saddr $HOST accept
     iifname $UPLINK drop
 
     # Outbound from Pods and containers.

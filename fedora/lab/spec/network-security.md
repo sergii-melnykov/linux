@@ -77,13 +77,13 @@ Dashboard routes, set once by hand:
 | --- | --- |
 | `housemaster.od.ua` | `http://127.0.0.1:9002` |
 | `notebook.me1a.fyi` | `http://127.0.0.1:9001` |
-| `*.apps.me1a.fyi` | `http://127.0.0.1:80` (Traefik) |
-| `*.staging.apps.me1a.fyi` | `http://127.0.0.1:80` (Traefik) |
+| `<app>.me1a.fyi` | `http://127.0.0.1:80` (Traefik), one route per public prod app |
+| `staging-<app>.me1a.fyi` | `http://127.0.0.1:80` (Traefik), one route per public staging app |
 
-- `*.apps.me1a.fyi` does not match `<app>.staging.apps.me1a.fyi`, so both wildcards are required.
+- Public app hosts are flat names, one label under `me1a.fyi`, one dashboard route each. The free Cloudflare Universal certificate covers only `me1a.fyi` and `*.me1a.fyi`, so no multi-level or wildcard route is used. A new public app adds its routes by hand.
 - Cloudflare terminates TLS. Traefik receives HTTP and answers 404 when no Ingress rule matches.
-- Only the customer client and its API belong on the wildcards. Do not add admin, docs, sandbox, dbgate, or any sslip.io name. Delete a dashboard hostname that publishes those roles.
+- Only the customer client and its API belong on these routes. Do not add admin, docs, sandbox, dbgate, or any sslip.io name. Delete a dashboard hostname that publishes those roles.
 - Do not put `*.lab.local`, Gitea, the registries, or the k3s API on the tunnel.
-- **Cloudflare Access** covers `*.staging.apps.me1a.fyi` by default. A public staging app is an explicit bypass policy for that one hostname. `/admin` of `housemaster.od.ua` is behind Access too.
+- **Cloudflare Access** covers every `staging-<app>.me1a.fyi` host: list each in the staging Access application. A public staging app is an explicit bypass policy for that one hostname. `/admin` of `housemaster.od.ua` is behind Access too.
 - Compose publishes `127.0.0.1:9002` and `127.0.0.1:9001` for the tunnel, and `192.168.130.20:9002` and `:9001` for Traefik.
 - When both Compose public URLs answer from the guest, delete those two hostnames from the host tunnel. Leave the host `cloudflared` unit running while it serves other names.

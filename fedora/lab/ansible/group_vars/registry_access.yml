@@ -12,3 +12,4 @@ lab_org_secrets:
   - NPM_TOKEN
   - NPM_LAB_TOKEN
   - CARGO_TOKEN
+  - DEPLOY_SSH_KEY

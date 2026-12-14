@@ -20,6 +20,21 @@
     group: root
     mode: "0755"
 
+- name: Deploy SSH key pair for CI (private half stays on this guest and in the org secret)
+  ansible.builtin.command:
+    argv:
+      - ssh-keygen
+      - -q
+      - -t
+      - ed25519
+      - -N
+      - ""
+      - -C
+      - deploy@apps-vm
+      - -f
+      - /etc/lab/hostaccess/deploy
+    creates: /etc/lab/hostaccess/deploy
+
 - name: Ensure organization secrets
   ansible.builtin.command:
     argv:

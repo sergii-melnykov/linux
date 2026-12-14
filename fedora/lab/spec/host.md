@@ -42,6 +42,7 @@ Use the stock tool that owns the job. No custom installer, supervisor, or retent
 - `site.yml` fails at its first play when a vault variable is missing or still a placeholder.
 - Passwords and tokens of Gitea, Verdaccio, Kellnr, Zot, and the Compose apps are generated once on the guest and are not in git.
 - Nothing reads `~/.local/share/lab/rebuild-secrets`.
+- The infra play creates the SSH key pair `/etc/lab/hostaccess/deploy` on infra-vm once, writes the private half to organization secret `DEPLOY_SSH_KEY`, and the apps play authorizes the public half for user `deploy` on apps-vm. The private key is never on the Fedora host.
 
 ## Virtualization
 

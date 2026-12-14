@@ -9,6 +9,7 @@ lab_r2_prefix: lab
 # Removing a name does not delete its namespaces.
 lab_k3s_apps:
   - parsing-platform
+  - app-skeleton
 lab_cnpg_chart_version: 0.29.1
 # Values from the ansible-vault file group_vars/all/vault.yml.
 lab_tunnel_token: "{{ vault_tunnel_token }}"
