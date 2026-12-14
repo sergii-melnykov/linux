@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host-wide shared Minikube + ctlptl-registry (:5050) + platform layer (addons, cert-manager,
-# dev ClusterIssuer, CNPG operators). Local dev only (unrelated to k3s :5000 or remote prod registry).
+# dev ClusterIssuer, CNPG operators). Local dev only (unrelated to the remote prod registry).
 set -euo pipefail
 
 DEV_REGISTRY_PORT="${DEV_REGISTRY_PORT:-5050}"
