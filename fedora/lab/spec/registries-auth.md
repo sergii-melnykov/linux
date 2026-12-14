@@ -9,7 +9,7 @@ Part of [../SPEC.md](../SPEC.md).
 | Gitea Packages | `git.lab.local` | private Docker images and OCI Helm charts, shown next to the repository |
 | Verdaccio | `npm.lab.local` | private npm (`@me1a/*`) plus proxy cache of the public registry |
 | Kellnr | `cargo.lab.local` | private crates plus crates.io proxy (sparse index) |
-| Zot | `zot.lab.local` | pull-through cache for Docker Hub and GHCR only |
+| Zot | `zot.lab.local` | pull-through cache for Docker Hub, GHCR, and `mcr.microsoft.com` only |
 
 No Nexus. Caddy terminates TLS and reverse-proxies all four. Private OCI has one write path, Gitea Packages: Zot refuses every push, its admin included.
 
@@ -18,14 +18,15 @@ Clients:
 - `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 20 newest versions of each package and deletes older versions past 30 days. The infra play sets that cleanup rule.
 - `pnpm publish` / `npm publish` to `https://npm.lab.local`.
 - `cargo publish --registry kellnr`. `~/.cargo/config.toml` points crates.io at the Kellnr proxy and declares a separate registry for publish.
-- k3s `registries.yaml`: `docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages, no auth for `git.lab.local`.
-- dockerd on apps-vm mirrors Docker Hub through Zot. A GHCR image is referenced as `zot.lab.local/<path>` because dockerd mirrors only Docker Hub.
+- Each Zot upstream has its own prefix: `docker/` for Docker Hub, `ghcr/` for GHCR, `mcr/` for `mcr.microsoft.com`. A path is asked from one upstream only, so a Docker Hub namespace cannot answer for a GHCR image.
+- k3s `registries.yaml`: `docker.io` and `ghcr.io` through Zot with a `rewrite` to the prefix, `git.lab.local` to Gitea Packages, no auth for `git.lab.local`.
+- dockerd cannot rewrite a mirror path, so on apps-vm, ci-vm, and the host an image from an upstream is referenced as `zot.lab.local/<prefix>/<path>`, Docker Hub included. dockerd has no `registry-mirrors` entry for Zot.
 
 ## Users
 
 Gitea, Verdaccio, and Kellnr each have their own `admin` and `ci`. Passwords and tokens are generated once on the guest. A later play does not rotate them and does not rewrite Gitea team membership or Kellnr group membership.
 
-- **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces. If a user named `lab` already exists, the play stops and does not delete it. `REGISTRY_TOKEN` is rotated once, because the old token was stored in app namespaces; a marker file on infra-vm keeps a later play from rotating it again.
+- **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces and the Docker login on apps-vm. No token that can write is on apps-vm. If a user named `lab` already exists, the play stops and does not delete it. `REGISTRY_TOKEN` is rotated once, because the old token was stored in app namespaces; a marker file on infra-vm keeps a later play from rotating it again.
 - **Verdaccio.** No organizations. Anonymous read. Publish rights are the names in `ansible/group_vars/registry_access.yml`, starting with `admin` and `ci`. Verdaccio keeps its own passwords; a Gitea login does not publish to npm. The play adds missing htpasswd entries and does not delete extra ones. `max_users: -1` keeps self-registration off.
 - **Kellnr.** Group `lab`, created once. Public crate downloads stay anonymous. Ansible does not assign crate owners.
 - **Zot.** User `admin` and group `lab`, anonymous read, no push for anyone. The git list for Zot is only `admin`. There is no `ci` user.
@@ -34,7 +35,7 @@ Anonymous read is limited by source address: Caddy refuses apps-vm on npm and ca
 
 ## Organization secrets
 
-Organization `lab` holds Actions secrets `REGISTRY_TOKEN`, `NPM_TOKEN`, `NPM_LAB_TOKEN`, `CARGO_TOKEN`, and `DEPLOY_SSH_KEY`. The play writes each once and does not overwrite it. `NPM_LAB_TOKEN` is the same Verdaccio `ci` token as `NPM_TOKEN`; the lab publish workflow reads `NPM_LAB_TOKEN`. CI tokens stay off the laptop.
+Organization `lab` holds Actions secrets `REGISTRY_TOKEN`, `NPM_TOKEN`, `NPM_LAB_TOKEN`, and `CARGO_TOKEN`. `DEPLOY_SSH_KEY` is not an organization secret. The play follows the fingerprint rule below. `NPM_LAB_TOKEN` is the same Verdaccio `ci` token as `NPM_TOKEN`; the lab publish workflow reads `NPM_LAB_TOKEN`. CI tokens stay off the laptop.
 
 ## Host client files
 
@@ -49,7 +50,13 @@ The infra play writes the laptop's files for `admin`, so `git`, `pnpm`, `cargo`,
 
 Each app repository `lab/<app>` holds:
 
-- `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`: written once by the apps play, see [ci-deploy.md](ci-deploy.md).
+- `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`: written by the apps play, see [ci-deploy.md](ci-deploy.md).
 - `STAGING_INFRA_VALUES`, `STAGING_SERVICES_VALUES`, `PROD_INFRA_VALUES`, `PROD_SERVICES_VALUES`: app secrets, set by hand, not in git.
+
+`lab/master-nadom` and `lab/notebook` hold `DEPLOY_SSH_KEY` instead.
+
+A repository in `lab_k3s_apps` that does not exist is created by the play, empty and private.
+
+**Fingerprint rule.** Gitea never returns a secret, so the play keeps a SHA-256 of each secret's source in `/etc/lab/hostaccess/fingerprints` on infra-vm. It writes a secret when the secret is missing or its fingerprint differs, and at no other time. A repeated run writes nothing. A rebuilt apps-vm gets new kubeconfig secrets on the next run. The one rotation of `REGISTRY_TOKEN` goes through the same rule.
 
 Branches `main` and `staging` are protected: no force push, no deletion. The infra play sets the protection for each repository in `lab_k3s_apps`.

@@ -52,7 +52,8 @@ Everything else inbound is dropped. `cloudflared` dials out and needs no inbound
 Outbound from Pods and containers:
 
 - to infra-vm: TCP 443 only,
-- to the host and to other private ranges: dropped,
+- to the host: DNS only; to other private ranges: dropped,
+- from a Compose container to the Pod and Service CIDRs (`10.42.0.0/16`, `10.43.0.0/16`) and to ports of the guest itself: dropped. Traefik to Compose ports 9001 and 9002 stays open,
 - to the internet: accept.
 
 ## infra-vm
@@ -65,7 +66,7 @@ Outbound from Pods and containers:
 ## k3s
 
 - Each namespace in `lab_k3s_apps` enforces Pod Security `baseline`.
-- Each gets a NetworkPolicy: ingress only from Traefik and from the same namespace. Staging of one app cannot reach prod of another.
+- Each gets a NetworkPolicy: ingress only from Traefik, from the same namespace, and from the CloudNativePG operator in `cnpg-system`. Staging of one app cannot reach prod of another.
 - CI uses ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, `admin` only in that one namespace. A staging token cannot touch prod. Neither can create namespaces or touch `kube-system`. The k3s admin file never leaves apps-vm except to the host user.
 - The pull secret in app namespaces holds the token of Gitea user `pull`, which reads packages and writes nothing.
 
@@ -101,6 +102,6 @@ Dashboard routes, set once by hand:
 - Cloudflare terminates TLS. Traefik receives HTTP and answers 404 when no Ingress rule matches.
 - Only the customer client and its API belong on these routes. Do not add admin, docs, sandbox, dbgate, or any sslip.io name. Delete a dashboard hostname that publishes those roles.
 - Do not put `*.lab.local`, Gitea, the registries, or the k3s API on the tunnel.
-- **Cloudflare Access** covers every `staging-<app>.me1a.fyi` host: list each in the staging Access application. A public staging app is an explicit bypass policy for that one hostname. `/admin` of `housemaster.od.ua` is behind Access too.
+- **Cloudflare Access** covers every `staging-<app>.me1a.fyi` host: list each in the staging Access application. A public staging app is an explicit bypass policy for that one hostname. `/admin` of `housemaster.od.ua` is behind Access too. The notebook route serves no database tool.
 - Compose publishes `127.0.0.1:9002` and `127.0.0.1:9001` for the tunnel, and `192.168.130.20:9002` and `:9001` for Traefik.
 - When both Compose public URLs answer from the guest, delete those two hostnames from the host tunnel. Leave the host `cloudflared` unit running while it serves other names.

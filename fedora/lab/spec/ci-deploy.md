@@ -30,13 +30,15 @@ Two Gitea Act Runners on ci-vm, registered to organization `lab` by the ci play.
 - The code of master-nadom is baked into `nadom-php` and `nadom-nginx`. Volumes hold `image/`, `system/storage/`, `export/`, and the MariaDB data. notebook rebuilds only `next` and `api`.
 - Guest directories: `/etc/lab/nadom`, `/etc/lab/notebook`. Ansible creates the env file only when it does not exist. Passwords are not in git.
 - The apps play starts a Compose project only when its images with the `APP_TAG` sha exist in Gitea Packages. On a new lab the registry is empty, so the project stays down until the first `workflow_dispatch` builds the images and the play runs again. The play does not build images and does not load an image archive from the host.
-- `SITE_URL` of the shop on the guest is `https://nadom.lab.local/`.
-- A MariaDB dump is loaded from `docker/db-init` when that file exists. Postgres of notebook starts empty. Moving live data is in [backup.md](backup.md).
+- `SITE_URL` of the shop on the guest is `https://housemaster.od.ua/`, with `https://nadom.lab.local/` in `SITE_URL_ALIASES`.
+- `my.cnf`, `99-fix-urls.sh`, and the notebook `nginx.conf` are files in `roles/apps/compose/files`. The play reads nothing from `~/projects/master-nadom` or `~/projects/notebook`, with one exception: a MariaDB dump in `~/projects/master-nadom/docker/db-init` is loaded when that file exists.
+- The notebook project has no backup sidecar and no Adminer. [backup.md](backup.md) is the only backup. Postgres of notebook starts empty. Moving live data is in [backup.md](backup.md).
 
 Build and deploy are `.gitea/workflows/deploy.yml` through `workflow_dispatch`, on runner `lab-release`:
 
 - Input `deploy` defaults to false: the run pushes `git.lab.local/lab/<image>:<git sha>` and does not SSH.
-- With `deploy` true, the run does SSH `deploy@192.168.130.20` and `docker-compose up -d`. `DEPLOY_SSH_KEY` is used only then.
+- With `deploy` true, the run does SSH `deploy@192.168.130.20` with the project name and the sha. `DEPLOY_SSH_KEY` is used only then.
+- User `deploy` is not in group `docker` and has no shell access. Its `authorized_keys` line is `restrict` with a forced command, `/usr/local/sbin/lab-compose-deploy`, a root-owned script run through one `sudoers` line. The script accepts project `nadom` or `notebook` and a 40-character hex sha, sets `APP_TAG`, and runs `docker-compose pull` and `up -d`. Nothing else can be asked over that key.
 - A push to `main` does not start the workflow.
 - Registry login user is `ci`, with organization secret `REGISTRY_TOKEN`.
 - The sha is the `APP_TAG` line in the guest env.
@@ -72,7 +74,7 @@ Enabling an app is one line in `lab_k3s_apps` (`ansible/group_vars/all`) and a r
 
 - both namespaces with Pod Security `baseline`, and the NetworkPolicy;
 - ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, each bound to the stock `admin` ClusterRole plus `lab-ci-cnpg` in its own namespace only;
-- repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD` with those tokens;
+- repository `lab/<app>` when it is missing, and repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD` with those tokens, under the fingerprint rule in [registries-auth.md](registries-auth.md);
 - pull secret `gitea` in both namespaces, from the token of Gitea user `pull`.
 
 Removing a line does not delete the namespaces. The workflows do not create namespaces, cluster-scoped objects, or the pull secret. `registries.yaml` has no auth for `git.lab.local`, so the pull secret is per namespace.

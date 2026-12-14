@@ -40,10 +40,10 @@ Use the stock tool that owns the job. No custom installer, supervisor, or retent
 
 - `ansible/group_vars/all/vault.yml` is an `ansible-vault` file in git. It holds the Cloudflare tunnel token and the R2 account id, access key, and secret key.
 - The vault password is asked at run time. No password file and no plaintext key is stored in the Fedora home directory.
-- `site.yml` fails at its first play when a vault variable is missing or still a placeholder.
+- `site.yml` fails at its first play when a vault variable is missing or still `CHANGE_ME`. An R2 account ID that is not 32 hex digits is allowed and turns backups off, see [backup.md](backup.md).
 - Passwords and tokens of Gitea, Verdaccio, Kellnr, Zot, and the Compose apps are generated once on the guest and are not in git.
 - Nothing reads `~/.local/share/lab/rebuild-secrets`.
-- The infra play creates the SSH key pair `/etc/lab/hostaccess/deploy` on infra-vm once, writes the private half to organization secret `DEPLOY_SSH_KEY`, and the apps play authorizes the public half for user `deploy` on apps-vm. The private key is never on the Fedora host.
+- The infra play creates the SSH key pair `/etc/lab/hostaccess/deploy` on infra-vm once and writes the private half to repository secret `DEPLOY_SSH_KEY` of `lab/master-nadom` and `lab/notebook`, never to the organization. The apps play authorizes the public half for user `deploy` on apps-vm with a forced command, see [ci-deploy.md](ci-deploy.md). The private key is never on the Fedora host.
 
 ## Virtualization
 
@@ -89,7 +89,8 @@ New k3s apps get no `/etc/hosts` line. The laptop resolves `<prefix>[-staging]-<
 
 mkcert on the host, with the existing `26_mkcert.sh` CA.
 
-- One certificate covers the six lab names. Caddy on infra-vm terminates TLS with it. Compose backends listen on the guest internal network only.
+- Certificate `cert.pem` covers the four infra names. Only infra-vm gets its key; Caddy terminates TLS with it. Compose backends listen on the guest internal network only.
+- A separate pair, `apps-cert.pem` and `apps-key.pem`, covers `nadom.lab.local` and `notebook.lab.local`. Only apps-vm gets it, as Secret `lab-tls` in namespace `compose`. apps-vm never holds the key of an infra name.
 - A second pair, `sslip-cert.pem` and `sslip-key.pem`, covers `*.192.168.130.20.sslip.io`. The apps play stores it as secret `lab-sslip-tls` in `kube-system` and sets it as Traefik's default certificate with a `HelmChartConfig` at `/var/lib/rancher/k3s/server/manifests/traefik-config.yaml`.
 - The Traefik Service stays `LoadBalancer`. Do not set `service.type` in that file.
 - No cert-manager, no Let's Encrypt. Do not turn on a global HTTP-to-HTTPS redirect: the tunnel origin is HTTP.

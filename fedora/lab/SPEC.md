@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–20 are in the tree; nothing from 11–20 was checked on running guests yet. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phases 21–23 are open.
+Status: phases 1–20 are in the tree; nothing from 11–20 was checked on running guests yet. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phases 21–25 are open. Order of work: 24, 25, 21, 22, 23.
 
 ## Problem
 
@@ -69,7 +69,7 @@ verify does not assert image tags, Caddyfile contents, or SQL schema.
 - **infra-vm has no backup.** Losing its disk loses Gitea Packages images and charts, private npm packages, crates, and Actions secrets. Git history is on GitHub. The play and CI rebuild the rest.
 - **k3s on apps-vm has no backup.** It holds staging data and prod data of test apps only.
 - **ci-vm has no backup.** The play rebuilds it; caches start cold.
-- **Push access is secret access.** Anyone who can push to an app repository can write a workflow that reads that repository's secrets, `KUBECONFIG_PROD` included, or that asks for runner `lab-release`. Closed registration and protected `main` and `staging` limit who that is.
+- **Push access is secret access.** Anyone who can push to an app repository can write a workflow that reads that repository's secrets, `KUBECONFIG_PROD` included, or that asks for runner `lab-release`. Organization secrets are readable from every `lab` repository, so none of them opens apps-vm. Closed registration and protected `main` and `staging` limit who that is.
 - **A build step can poison later images.** Third-party install scripts run inside rootless BuildKit on ci-vm. An escape from that sandbox reaches the shared build cache, not the release runner or its secrets.
 - **Public Compose apps share apps-vm with k3s.** `nadom` is OpenCart 2.3 on PHP 7.4. A third guest is deferred to the move to another machine. The firewall rules in [spec/network-security.md](spec/network-security.md) limit what a compromised app reaches.
 - **Cloudflare is configured by hand, once.** Tunnel hostnames, Access policies, and R2 lifecycle are dashboard settings. No Cloudflare API token exists in the lab.
@@ -108,7 +108,7 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 8 | `lab/verify.sh` | done, replaced by phase 16 |
 | 9 | `cloudflared` on apps-vm in token mode | done; dashboard move is manual |
 | 10 | Stop host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, `notebook.service`. Delete `25_qdrant.sh`, `27_k3s.sh`, `28_registry.sh`, `30_hostkit.sh`, `31_cloudflared.sh`, and `lib/hostkit`. | done 2026-12-14; services removed by hand, no `cutover.yml` |
-| 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | done |
+| 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → ci → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | done |
 | 12 | `ansible-vault` file for the tunnel token and R2 keys. Remove every read of `~/.local/share/lab/rebuild-secrets`, including the env caches and `app-images.tar`. Compose projects start only when their images exist. | done |
 | 13 | Backup only on apps-vm: `pg_dump` of notebook, `mariadb-dump` of nadom, tar of volume `nadom-image`. Remove the role from infra-vm, the k3s artifacts, `awscli`, and the lifecycle task. | done |
 | 14 | Host firewall: lab cannot reach the home LAN or the host. apps-vm nftables. Caddy refuses apps-vm on npm and cargo. | done |
@@ -118,6 +118,8 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 18 | Spec: ci-vm with two runners, CI split into check, staging, and prod, two ServiceAccounts per app, Gitea user `pull`. | done |
 | 19 | `host/libvirt.yml` defines ci-vm. Caddy lets ci-vm reach npm and cargo. apps-vm also accepts 22 and 6443 from ci-vm. | done |
 | 20 | `ci/main.yml`: ci-vm nftables, rootless BuildKit, and two rootless Act Runners on ci-vm, next to the old runner. | done |
-| 21 | `ci-staging` and `ci-prod` per app, repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`, Gitea user `pull` and its pull secret, `lab-ci` removed, `REGISTRY_TOKEN` rotated once. Workflows of every `lab` repository move to the two runner labels. Then the runner leaves infra-vm, and apps-vm stops accepting 22 and 6443 from infra-vm. One cutover: deploys need both the new secrets and the new runners. | open |
+| 21 | `ci-staging` and `ci-prod` per app, repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`, Gitea user `pull` and its pull secret (k3s and Compose), `lab-ci` removed, `REGISTRY_TOKEN` rotated once. `DEPLOY_SSH_KEY` becomes a repository secret behind a forced command. Missing app repositories are created. Secrets follow the fingerprint rule. Workflows of every `lab` repository move to the two runner labels. Then the runner leaves infra-vm, and apps-vm stops accepting 22 and 6443 from infra-vm. One cutover: deploys need both the new secrets and the new runners. | open |
 | 22 | Gitea: protected `main` and `staging` in app repositories, package cleanup rule. | open |
 | 23 | `verify.yml` checks phases 19–22. | open |
+| 24 | One live `site.yml` run of the tree as it is, on the three guests, to a green verify. Each failure becomes a gap row before it is fixed. Done before phase 21: that cutover is one-way. | open |
+| 25 | Hardening from the 2026-12-14 audit: own certificate for apps-vm, Zot prefix per upstream, notebook sidecar and Adminer removed, Compose config files in the lab tree, containers closed off from Pods and guest ports, tasks that always report changed. | open |
