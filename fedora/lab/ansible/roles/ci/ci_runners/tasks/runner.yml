@@ -1,0 +1,176 @@
+---
+# One runner: rootless dockerd, config, one-time registration, daemon, image prune.
+- name: "Directories of {{ runner.user }}"
+  ansible.builtin.file:
+    path: "{{ ci_home_root }}/{{ runner.user }}/{{ item }}"
+    state: directory
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0700"
+  loop: [.config, .config/docker, .config/systemd, .config/systemd/user, runner]
+
+- name: "Rootless dockerd config of {{ runner.user }}"
+  ansible.builtin.copy:
+    dest: "{{ ci_home_root }}/{{ runner.user }}/.config/docker/daemon.json"
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0600"
+    content: |
+      {
+        "registry-mirrors": ["https://zot.lab.local"],
+        "log-driver": "local"
+      }
+  register: ci_docker_config
+
+- name: "Rootless dockerd unit of {{ runner.user }}"
+  ansible.builtin.template:
+    src: docker.service.j2
+    dest: "{{ ci_home_root }}/{{ runner.user }}/.config/systemd/user/docker.service"
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0644"
+  register: ci_docker_unit
+
+- name: "Weekly image prune of {{ runner.user }}"
+  ansible.builtin.copy:
+    dest: "{{ ci_home_root }}/{{ runner.user }}/.config/systemd/user/{{ item.name }}"
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: docker-prune.service
+      content: |
+        [Unit]
+        Description=Remove job images and containers unused for a week (named cache volumes stay)
+        Requires=docker.service
+        After=docker.service
+
+        [Service]
+        Type=oneshot
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/usr/bin/docker system prune --all --force --filter until=168h
+    - name: docker-prune.timer
+      content: |
+        [Unit]
+        Description=Weekly prune of the rootless Docker data
+
+        [Timer]
+        OnCalendar=weekly
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: "Start rootless dockerd of {{ runner.user }}"
+  become_user: "{{ runner.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid[runner.user] }}"
+  ansible.builtin.systemd_service:
+    name: docker.service
+    scope: user
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: "Restart rootless dockerd of {{ runner.user }} after a change"
+  become_user: "{{ runner.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid[runner.user] }}"
+  ansible.builtin.systemd_service:
+    name: docker.service
+    scope: user
+    daemon_reload: true
+    state: restarted
+  when: ci_docker_config is changed or ci_docker_unit is changed
+
+- name: "Enable the prune timer of {{ runner.user }}"
+  become_user: "{{ runner.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid[runner.user] }}"
+  ansible.builtin.systemd_service:
+    name: docker-prune.timer
+    scope: user
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: "Wait for the Docker socket of {{ runner.user }}"
+  ansible.builtin.wait_for:
+    path: "/run/user/{{ ci_uid[runner.user] }}/docker.sock"
+    timeout: 120
+
+- name: "Docker of {{ runner.user }} runs rootless"
+  become_user: "{{ runner.user }}"
+  environment:
+    DOCKER_HOST: "unix:///run/user/{{ ci_uid[runner.user] }}/docker.sock"
+  ansible.builtin.command:
+    argv: [docker, info, --format, "{{ '{{' }}json .SecurityOptions{{ '}}' }}"]
+  register: ci_docker_info
+  changed_when: false
+  failed_when: ci_docker_info.rc != 0 or 'rootless' not in ci_docker_info.stdout
+
+- name: "Runner config of {{ runner.name }}"
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ ci_home_root }}/{{ runner.user }}/runner/config.yaml"
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0600"
+  register: ci_runner_config
+
+- name: "Register {{ runner.name }} once"
+  become_user: "{{ runner.user }}"
+  ansible.builtin.command:
+    chdir: "{{ ci_home_root }}/{{ runner.user }}/runner"
+    argv:
+      - /usr/local/bin/gitea-runner
+      - register
+      - --no-interactive
+      - --config
+      - "{{ ci_home_root }}/{{ runner.user }}/runner/config.yaml"
+      - --instance
+      - https://git.lab.local
+      - --name
+      - "{{ runner.name }}"
+      - --labels
+      - "{{ runner.label }}:docker://{{ ci_job_image }}"
+    creates: "{{ ci_home_root }}/{{ runner.user }}/runner/.runner"
+  environment:
+    GITEA_RUNNER_REGISTRATION_TOKEN: "{{ ci_runner_token.stdout | default('') | trim }}"
+  no_log: true
+
+- name: "Runner unit of {{ runner.name }}"
+  ansible.builtin.template:
+    src: gitea-runner.service.j2
+    dest: "{{ ci_home_root }}/{{ runner.user }}/.config/systemd/user/gitea-runner.service"
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0644"
+  register: ci_runner_unit
+
+- name: "Start {{ runner.name }}"
+  become_user: "{{ runner.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid[runner.user] }}"
+  ansible.builtin.systemd_service:
+    name: gitea-runner.service
+    scope: user
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: "Restart {{ runner.name }} after a change"
+  become_user: "{{ runner.user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid[runner.user] }}"
+  ansible.builtin.systemd_service:
+    name: gitea-runner.service
+    scope: user
+    daemon_reload: true
+    state: restarted
+  when: >-
+    ci_runner_binary is changed or ci_runner_config is changed
+    or ci_runner_unit is changed or ci_docker_config is changed or ci_docker_unit is changed

@@ -9,10 +9,11 @@ Everything is under `linux/fedora/lab/`: the spec, and one Ansible tree `ansible
 - `playbooks/host`, `roles/host`: the Fedora machine.
 - `playbooks/infra`, `roles/infra`: infra-vm.
 - `playbooks/apps`, `roles/apps`: apps-vm.
+- `playbooks/ci`, `roles/ci`: ci-vm.
 - `roles/common`: `tls`, `backup`, and `upgrades`.
 - `playbooks/site.yml`, `playbooks/verify.yml`: the single run and the acceptance play.
 
-`roles_path` searches the four role directories, so a play names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are until phase 10.
+`roles_path` searches the five role directories, so a play names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are; the README marks the deprecated ones.
 
 ## The single run
 
@@ -22,7 +23,7 @@ ansible-galaxy collection install -r requirements.yml
 ansible-playbook playbooks/site.yml -K --ask-vault-pass
 ```
 
-`site.yml` imports, in order: `host/libvirt.yml`, `host/up.yml`, `host/mkcert.yml`, `infra/main.yml`, `apps/main.yml`, `verify.yml`. Each play still runs alone for a partial change. Run as the login user so mkcert uses that user's CA. `host/down.yml` and `host/cutover.yml` are never imported by `site.yml`.
+`site.yml` imports, in order: `host/libvirt.yml`, `host/up.yml`, `host/mkcert.yml`, `infra/main.yml`, `ci/main.yml`, `apps/main.yml`, `verify.yml`. Each play still runs alone for a partial change. Run as the login user so mkcert uses that user's CA. `host/down.yml` is never imported by `site.yml`.
 
 ## Tools
 
@@ -50,27 +51,27 @@ KVM and libvirt are already on the host. The host play installs `python3-libvirt
 
 - Inputs are in `roles/host/libvirt/files/`: `network.xml`, `guests.tsv`, `user-data.yaml.tpl`, `debian-12-image.txt`.
 - If the qcow2 on disk exists and its SHA-512 differs from the pin, the play fails and does not replace the file.
-- `host/libvirt.yml` defines the network, the image, and both guests. It does not start them.
+- `host/libvirt.yml` defines the network, the image, and the three guests. It does not start them.
 - `host/up.yml` and `host/down.yml` start and shut down the guests.
-- Both guests autostart with the host. `down.yml` stops both until the next boot. A later `libvirt.yml` run does not start a guest that `down.yml` stopped.
-- Host RAM is about 62 GiB. The guests take 20 GiB, `melnykov` about 19 GiB.
+- All three guests autostart with the host. `down.yml` stops them until the next boot. A later `libvirt.yml` run does not start a guest that `down.yml` stopped.
+- Host RAM is about 62 GiB. The guests take 28 GiB, `melnykov` about 19 GiB.
 
 ## melnykov guard
 
 `melnykov` is an Ubuntu desktop domain on the same libvirt (`qemu:///system`), described in `docs/how-to-kvm-desktop.md`. It uses user-mode NAT, so the lab bridge and the FORWARD rules do not carry its traffic.
 
-- Every libvirt task names its target: domain `infra-vm` or `apps-vm`, network `lab`, pool `lab-images`. No task loops over all defined domains to change them.
-- Preflight: the play fails when `guests.tsv` contains a name other than `infra-vm` and `apps-vm`.
+- Every libvirt task names its target: domain `infra-vm`, `apps-vm`, or `ci-vm`, network `lab`, pool `lab-images`. No task loops over all defined domains to change them.
+- Preflight: the play fails when `guests.tsv` contains a name other than `infra-vm`, `apps-vm`, and `ci-vm`.
 - The first play of `site.yml` records the state and the inactive XML of `melnykov`. `verify.yml` compares them and fails on any difference. When the domain is not defined, the check passes.
 - No task restarts `virtqemud`, `libvirtd`, or `virtnetworkd`.
 - `restorecon -R` runs only on `/var/lib/libvirt/images/lab`.
-- `down.yml` and `cutover.yml` name their targets and never stop `melnykov`.
+- `down.yml` names its targets and never stops `melnykov`.
 
 ## Network
 
 libvirt NAT, bridge `virbr-lab`. DHCP host changes use `community.libvirt.virt_net` with `command: modify`, which updates a live network. A change to the bridge, gateway, or DHCP range is applied only when no domain uses the network. No bridge into the home LAN. No SSH local-forward as the access path.
 
-Host k3s sets the iptables FORWARD policy to DROP. Lab egress is an ACCEPT for `virbr-lab` in that same chain (`allow-forward.sh`, installed as `/usr/local/sbin/lab-allow-forward.sh`). An earlier nftables accept does not override that DROP. A `k3s.service` drop-in runs the helper after every k3s start, and the libvirt network hook runs it when network `lab` starts. Pod and Service CIDRs are not the lab subnet. The limits on that ACCEPT are in [network-security.md](network-security.md).
+Host Docker sets the iptables FORWARD policy to DROP. Lab egress is an ACCEPT for `virbr-lab` in that same chain (`allow-forward.sh`, installed as `/usr/local/sbin/lab-allow-forward.sh`). An earlier nftables accept does not override that DROP. The libvirt network hook runs the helper when network `lab` starts. Host k3s was removed on 2026-12-13; the host play removes its old drop-in `/etc/systemd/system/k3s.service.d/lab-forward.conf`. Pod and Service CIDRs are not the lab subnet. The limits on that ACCEPT are in [network-security.md](network-security.md).
 
 ## Names
 

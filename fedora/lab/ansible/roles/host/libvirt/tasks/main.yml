@@ -300,7 +300,7 @@
     content: |
       [Unit]
       Description=Accept forwarded traffic for the libvirt lab bridge
-      After=network-online.target firewalld.service k3s.service
+      After=network-online.target firewalld.service docker.service
       Before=virtqemud.service
       Wants=network-online.target
 
@@ -312,19 +312,23 @@
       [Install]
       WantedBy=multi-user.target
 
-- name: k3s drop-in directory
+# Host k3s was removed (phase 10). Remove the drop-in that re-applied the helper
+# after each k3s start; the directory goes too when nothing else is in it.
+- name: Remove the old k3s drop-in for lab FORWARD
+  ansible.builtin.file:
+    path: /etc/systemd/system/k3s.service.d/lab-forward.conf
+    state: absent
+
+- name: Look for other k3s drop-ins
+  ansible.builtin.find:
+    paths: /etc/systemd/system/k3s.service.d
+  register: k3s_dropins
+
+- name: Remove the empty k3s drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/system/k3s.service.d
-    state: directory
-    mode: "0755"
-
-- name: k3s drop-in for lab FORWARD
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/k3s.service.d/lab-forward.conf
-    mode: "0644"
-    content: |
-      [Service]
-      ExecStartPost=/usr/local/sbin/lab-allow-forward.sh
+    state: absent
+  when: k3s_dropins.matched == 0
 
 - name: Enable lab-forward
   ansible.builtin.systemd:
@@ -344,7 +348,7 @@
     label: "{{ item.name }}"
   when: item.name not in (defined_domains.list_vms | default([]))
 
-- name: Autostart both guests
+- name: Autostart the lab guests
   community.libvirt.virt:
     name: "{{ item.name }}"
     autostart: true

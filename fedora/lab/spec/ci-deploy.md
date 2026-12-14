@@ -8,11 +8,21 @@ Part of [../SPEC.md](../SPEC.md).
 - Docker Compose exists only for `nadom` (PHP) and `notebook`. Their data is in named volumes on the guest disk.
 - Minikube on the host is not a substitute for apps-vm k3s, and the reverse.
 
-## Runner
+## Runners
 
-Gitea Act Runner on infra-vm, Docker executor, registered to organization `lab`. A later play does not register it again. No runner on apps-vm.
+Two Gitea Act Runners on ci-vm, registered to organization `lab` by the ci play. A later play does not register them again. No runner on infra-vm or apps-vm.
 
-The runner reaches the apps-vm API at `https://192.168.130.20:6443` with the kubeconfig mounted at `/etc/gitea-runner/kubeconfig`. That file holds the token of ServiceAccount `lab-ci/lab-ci`, never the k3s admin file. The apps play installs it on infra-vm. The infra play writes only a placeholder and replaces a k3s admin kubeconfig it finds.
+| Runner | Label | Unix user | Runs | Secrets |
+| --- | --- | --- | --- | --- |
+| `ci-vm-check` | `lab-check` | `check` | lint, tests, and scanners of any branch | none |
+| `ci-vm-release` | `lab-release` | `release` | image builds, deploys, package publish | registry, kubeconfig, deploy, and publish tokens |
+
+- Each runner has its own rootless dockerd under its own user. Job containers get no Docker socket and are not privileged. An escape from a `lab-check` job reaches neither the release runner nor its later jobs.
+- A workflow that reads a secret runs that job on `lab-release`. A `lab-check` job reads no secret.
+- Images are built by rootless `buildkitd` under user `buildkit`, over TCP with mutual TLS. The release runner mounts the client certificate into its jobs. The check runner has none. BuildKit keeps at most 25 GiB of cache and runs at most three steps at once.
+- Caches of `lab-check` jobs (yarn, cargo) are Docker volumes of user `check`. They never reach BuildKit, so a feature branch cannot poison a release image through them.
+- Jobs run in `git.lab.local/lab/ci-tools:<version>`, built from repository `lab/ci-tools`. It brings node, yarn, rust, helm, kubectl, yq, buildx, gitleaks, and cargo-deny at pinned versions with checked downloads. Actions are pinned by commit sha.
+- No runner holds a kubeconfig. A deploy job reads one from a repository secret.
 
 ## Compose apps
 
@@ -23,7 +33,7 @@ The runner reaches the apps-vm API at `https://192.168.130.20:6443` with the kub
 - `SITE_URL` of the shop on the guest is `https://nadom.lab.local/`.
 - A MariaDB dump is loaded from `docker/db-init` when that file exists. Postgres of notebook starts empty. Moving live data is in [backup.md](backup.md).
 
-Build and deploy are `.gitea/workflows/deploy.yml` through `workflow_dispatch`:
+Build and deploy are `.gitea/workflows/deploy.yml` through `workflow_dispatch`, on runner `lab-release`:
 
 - Input `deploy` defaults to false: the run pushes `git.lab.local/lab/<image>:<git sha>` and does not SSH.
 - With `deploy` true, the run does SSH `deploy@192.168.130.20` and `docker-compose up -d`. `DEPLOY_SSH_KEY` is used only then.
@@ -45,14 +55,27 @@ For new workloads only. One chart in the application repository, two releases on
 
 - Admin, docs, sandbox, and dbgate have only the sslip host. Customer mail and Stripe stay on the public URL.
 - The chart's Ingress `tls.hosts` lists only the sslip names and omits `secretName`, so Traefik serves the default certificate.
-- A push to branch `staging` builds `git.lab.local/lab/<app>:<git sha>` and runs `helm upgrade` only in `<app>-staging`.
-- A push to `main` does not deploy.
-- Prod is a manual `workflow_dispatch` of a sha that `staging` already built and that runs in `<app>-staging`. It runs `helm upgrade` in `<app>` and does not build again. A sha that exists only on `main` is not a prod input.
-- The job container brings `helm` and `kubectl`.
 
-Enabling an app is one line in `lab_k3s_apps` (`ansible/group_vars/all`) and a run of the apps play. That play creates both namespaces with Pod Security `baseline`, the NetworkPolicy, and RoleBindings of `lab-ci` to the stock `admin` ClusterRole plus `lab-ci-cnpg`, in those two namespaces only. Removing a line does not delete the namespaces.
+Three workflows in the application repository:
 
-The workflow does not create namespaces or cluster-scoped objects. It creates the `imagePullSecret` from `REGISTRY_TOKEN` once and does not overwrite it. `registries.yaml` has no auth for `git.lab.local`, so the pull secret is per namespace.
+- `ci.yml`: every push and pull request, on `lab-check`, no secrets. Lint, type check, unit tests, `helm lint` and `helm template` with the staging and prod values, the secret overlay check against the example, gitleaks, `cargo deny`, and `yarn audit`. The last two block on critical findings only. No image is built.
+- `staging.yml`: a push to `staging`. The same checks, then `build` and `deploy` on `lab-release`. `build` makes every image listed in the repository's bake file as `git.lab.local/lab/<image>:<git sha>`. `deploy` runs `helm upgrade --atomic` in `<app>-staging` only. A newer push cancels a running build. A started deploy always finishes, and deploys of one namespace run one at a time.
+- `prod.yml`: manual `workflow_dispatch` from `main`. Inputs `sha`, `confirm`, `infra`, `rollback`. It fails unless `confirm` is `<app>-prod`, `sha` is an ancestor of `staging`, every image with that tag exists, and `sha` is the release running in `<app>-staging`. It does not build. It runs `helm upgrade --atomic` of the services release in `<app>`, and of the infra release only with `infra: true`. With `rollback: true` the staging check is skipped and `sha` must be in the `helm history` of the prod release. Prod runs never cancel each other.
+
+Branches: work happens on feature branches. A merge to `staging` deploys staging. After a prod deploy, `main` is fast-forwarded to that sha, so `main` is what runs in prod. A push to `main` deploys nothing. A sha that exists only on `main` is not a prod input.
+
+Migrations run forward only, as Helm hooks from the service images. A rollback runs older code on the newer schema, so every migration works with the previous release. There is no dump before a prod deploy: see the accepted risk on k3s backup.
+
+Values: `values.yaml`, then `values-<env>.yaml`, then the secret overlay from repository secrets `<ENV>_INFRA_VALUES` and `<ENV>_SERVICES_VALUES`. The overlays are set by hand in Gitea and are not in git.
+
+Enabling an app is one line in `lab_k3s_apps` (`ansible/group_vars/all`) and a run of the apps play. The repository is `lab/<app>`. The play creates, once:
+
+- both namespaces with Pod Security `baseline`, and the NetworkPolicy;
+- ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, each bound to the stock `admin` ClusterRole plus `lab-ci-cnpg` in its own namespace only;
+- repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD` with those tokens;
+- pull secret `gitea` in both namespaces, from the token of Gitea user `pull`.
+
+Removing a line does not delete the namespaces. The workflows do not create namespaces, cluster-scoped objects, or the pull secret. `registries.yaml` has no auth for `git.lab.local`, so the pull secret is per namespace.
 
 There is no per-app Ansible role and no Cloudflare API call from CI. The next app copies this split. Minikube is not this staging environment.
 

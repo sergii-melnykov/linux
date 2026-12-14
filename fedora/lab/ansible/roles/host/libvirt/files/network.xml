@@ -7,6 +7,7 @@
       <range start='192.168.130.100' end='192.168.130.199'/>
       <host mac='52:54:00:1a:b0:10' name='infra-vm' ip='192.168.130.10'/>
       <host mac='52:54:00:1a:b0:20' name='apps-vm' ip='192.168.130.20'/>
+      <host mac='52:54:00:1a:b0:30' name='ci-vm' ip='192.168.130.30'/>
     </dhcp>
   </ip>
 </network>

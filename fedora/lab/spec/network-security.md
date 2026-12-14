@@ -13,6 +13,12 @@ Part of [../SPEC.md](../SPEC.md).
 
 The attacker can still reach the internet, public images in Zot, and whatever the compromised app itself holds. That is accepted.
 
+Also assume a third-party npm or Cargo package runs code in a `lab-check` job or in a build step on ci-vm. It must not reach:
+
+- the release runner, its later jobs, or their secrets,
+- the deploy credentials of any app namespace,
+- infra-vm beyond the four HTTPS names.
+
 ## Host firewall
 
 Applies to traffic that enters the host from `virbr-lab`.
@@ -36,9 +42,9 @@ Inbound:
 
 | Port | Allowed source |
 | --- | --- |
-| 22 | host `192.168.130.1`, infra-vm |
+| 22 | host `192.168.130.1`, ci-vm |
 | 80, 443 | host |
-| 6443 | host, infra-vm |
+| 6443 | host, ci-vm |
 | 9001, 9002 | the guest itself and the Pod CIDR (Traefik reaches Compose) |
 
 Everything else inbound is dropped. `cloudflared` dials out and needs no inbound port.
@@ -51,7 +57,8 @@ Outbound from Pods and containers:
 
 ## infra-vm
 
-- Caddy refuses source `192.168.130.20` on `npm.lab.local` and `cargo.lab.local`. apps-vm needs only `git.lab.local` and `zot.lab.local`.
+- Caddy refuses source `192.168.130.20` on `npm.lab.local` and `cargo.lab.local`. apps-vm needs only `git.lab.local` and `zot.lab.local`. ci-vm reaches all four names.
+- No runner and no Docker-in-Docker on infra-vm.
 - Compose services are not published on the guest address. Only Caddy listens on 443.
 - Gitea registration is closed. Zot refuses every push.
 
@@ -59,9 +66,19 @@ Outbound from Pods and containers:
 
 - Each namespace in `lab_k3s_apps` enforces Pod Security `baseline`.
 - Each gets a NetworkPolicy: ingress only from Traefik and from the same namespace. Staging of one app cannot reach prod of another.
-- CI uses ServiceAccount `lab-ci/lab-ci`, `admin` only in the app namespaces. It cannot create namespaces or touch `kube-system`. The k3s admin file never leaves apps-vm except to the host user.
+- CI uses ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, `admin` only in that one namespace. A staging token cannot touch prod. Neither can create namespaces or touch `kube-system`. The k3s admin file never leaves apps-vm except to the host user.
+- The pull secret in app namespaces holds the token of Gitea user `pull`, which reads packages and writes nothing.
 
-## Both guests
+## ci-vm
+
+nftables on the guest, installed by the ci play.
+
+- Inbound: 22 from the host only. Everything else is dropped. The BuildKit port answers only the guest itself.
+- Outbound to infra-vm: TCP 443.
+- Outbound to apps-vm: TCP 6443 and 22, for user `release` only.
+- Outbound to the host and to other private ranges: dropped. To the internet: accept.
+
+## All guests
 
 - SSH by key only (`ssh_pwauth: false`, locked password).
 - `unattended-upgrades` for Debian security updates.

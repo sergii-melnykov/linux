@@ -5,7 +5,7 @@ git.lab.local {
 
 npm.lab.local {
 	tls /etc/lab/tls/cert.pem /etc/lab/tls/key.pem
-	# apps-vm runs public apps and needs only git and zot.
+	# apps-vm runs public apps and needs only git and zot. ci-vm and the host pass.
 	@apps_vm remote_ip 192.168.130.20
 	respond @apps_vm "forbidden" 403
 	reverse_proxy verdaccio:4873

@@ -1,6 +1,6 @@
 # Lab VMs: infra + apps
 
-A test lab for local development and for learning Ansible: two KVM guests on the Fedora 44 host (Alienware). This file holds the goal, the invariants, and the work list. Details live in `spec/`.
+A test lab for local development and for learning Ansible: three KVM guests on the Fedora 44 host (Alienware). This file holds the goal, the invariants, and the work list. Details live in `spec/`.
 
 | File | Holds |
 | --- | --- |
@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: two KVM guests on the
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–9 and 11–17 are in the tree; nothing from 11–17 was checked on running guests yet. Phase 10 (host cutover) is not done.
+Status: phases 1–9 and 11–20 are in the tree; nothing from 11–20 was checked on running guests yet. Phase 10 (host cutover) was done by hand on 2026-12-13, except the README and the registry data. Phases 21–23 are open.
 
 ## Problem
 
@@ -22,16 +22,17 @@ This configuration is a test bed. A later move to another machine, possibly with
 
 ## Solution
 
-Two Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), static leases, `*.lab.local` names in the host `/etc/hosts`, mkcert TLS.
+Three Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), static leases, `*.lab.local` names in the host `/etc/hosts`, mkcert TLS.
 
 - **infra-vm** (`192.168.130.10`, 4 vCPU, 8 GiB, 150 GiB): Caddy, Gitea + PostgreSQL, Gitea Act Runner, Verdaccio, Kellnr, Zot.
 - **apps-vm** (`192.168.130.20`, 6 vCPU, 12 GiB, 80 GiB): single-node k3s with stock Traefik, Docker Compose for `nadom` and `notebook`, `cloudflared`.
+- **ci-vm** (`192.168.130.30`, 6 vCPU, 8 GiB, 40 GiB): two rootless Gitea Act Runners (`lab-check`, `lab-release`) and rootless BuildKit. It holds no service data.
 
 `nadom`, `notebook`, and some staging apps are public through Cloudflare Tunnel. Everything else is reachable only from the host.
 
 ## Invariants
 
-1. **`melnykov` is never touched.** The Ubuntu desktop guest `melnykov` is a separate libvirt domain and is out of scope. No play may define, undefine, start, stop, edit, or autostart it, or touch its disk `/var/lib/libvirt/images/melnykov.qcow2`. Plays act only on domains `infra-vm` and `apps-vm`, network `lab`, pool `lab-images`, and directory `/var/lib/libvirt/images/lab`. They do not touch network `default` and do not restart libvirt daemons. The guard is in [spec/host.md](spec/host.md#melnykov-guard).
+1. **`melnykov` is never touched.** The Ubuntu desktop guest `melnykov` is a separate libvirt domain and is out of scope. No play may define, undefine, start, stop, edit, or autostart it, or touch its disk `/var/lib/libvirt/images/melnykov.qcow2`. Plays act only on domains `infra-vm`, `apps-vm`, and `ci-vm`, network `lab`, pool `lab-images`, and directory `/var/lib/libvirt/images/lab`. They do not touch network `default` and do not restart libvirt daemons. The guard is in [spec/host.md](spec/host.md#melnykov-guard).
 2. **One run.** On a Fedora host with `ansible-core`, one command brings the lab from nothing to a green verify:
    `ansible-playbook playbooks/site.yml -K --ask-vault-pass`. A person runs nothing else: no shell script, no file copied to a guest by hand.
 3. **Safe to repeat.** A second run of `site.yml` changes nothing, rotates no password or token, and stops nothing on the host.
@@ -49,12 +50,17 @@ Two Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), stat
 - `r2:lab-backup/lab/apps` holds an object at most two days old. This check is skipped while no Compose project is deployed.
 - Domain `melnykov` has the same state and the same XML as before the run.
 - From apps-vm: no route to the home LAN, none to the host beyond DNS and DHCP, and `npm.lab.local` and `cargo.lab.local` refuse the request.
+- From ci-vm: no route to the home LAN, none to the host beyond DNS and DHCP.
+- Runners `ci-vm-check` and `ci-vm-release` are online, and infra-vm runs no runner.
+- For each app: ServiceAccounts `ci-staging` and `ci-prod` exist, and the `ci-staging` token is refused in namespace `<app>`.
 
 After the infra play, with no further step:
 
 - On the host, `git`, `pnpm`, `cargo`, `docker`, and `helm` talk to the lab without a second login.
-- The Act Runner is registered to organization `lab`, and the organization secrets exist.
+- The organization secrets exist.
 - apps-vm pulls OCI images from Zot and Gitea Packages. It has no npm or Cargo client config.
+
+After the ci play: both runners are registered to organization `lab`.
 
 verify does not assert image tags, Caddyfile contents, or SQL schema.
 
@@ -62,6 +68,9 @@ verify does not assert image tags, Caddyfile contents, or SQL schema.
 
 - **infra-vm has no backup.** Losing its disk loses Gitea Packages images and charts, private npm packages, crates, and Actions secrets. Git history is on GitHub. The play and CI rebuild the rest.
 - **k3s on apps-vm has no backup.** It holds staging data and prod data of test apps only.
+- **ci-vm has no backup.** The play rebuilds it; caches start cold.
+- **Push access is secret access.** Anyone who can push to an app repository can write a workflow that reads that repository's secrets, `KUBECONFIG_PROD` included, or that asks for runner `lab-release`. Closed registration and protected `main` and `staging` limit who that is.
+- **A build step can poison later images.** Third-party install scripts run inside rootless BuildKit on ci-vm. An escape from that sandbox reaches the shared build cache, not the release runner or its secrets.
 - **Public Compose apps share apps-vm with k3s.** `nadom` is OpenCart 2.3 on PHP 7.4. A third guest is deferred to the move to another machine. The firewall rules in [spec/network-security.md](spec/network-security.md) limit what a compromised app reaches.
 - **Cloudflare is configured by hand, once.** Tunnel hostnames, Access policies, and R2 lifecycle are dashboard settings. No Cloudflare API token exists in the lab.
 - **Host dirt that remains on purpose:** libvirt, the `/etc/hosts` lab block, the mkcert trust store, the FORWARD helper.
@@ -99,7 +108,7 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 7 | rclone timer on both guests | done, replaced by phase 13 |
 | 8 | `lab/verify.sh` | done, replaced by phase 16 |
 | 9 | `cloudflared` on apps-vm in token mode | done; dashboard move is manual |
-| 10 | `host/cutover.yml`: stop host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, `notebook.service`; mark `27_k3s.sh`, `28_registry.sh`, and the hostkit home-cluster path deprecated in the README. Run by hand, after phase 9 serves both public names. Not part of `site.yml`. | open |
+| 10 | Stop host `k3s`, `docker-registry`, `docker-registry-ui`, `master-nadom.service`, `notebook.service`; mark `27_k3s.sh`, `28_registry.sh`, and the hostkit home-cluster path deprecated in the README. | services removed by hand on 2026-12-13, no `cutover.yml`; README open |
 | 11 | `playbooks/site.yml` imports libvirt → up → mkcert → infra → apps → verify. `melnykov` guard and the `guests.tsv` preflight. | done |
 | 12 | `ansible-vault` file for the tunnel token and R2 keys. Remove every read of `~/.local/share/lab/rebuild-secrets`, including the env caches and `app-images.tar`. Compose projects start only when their images exist. | done |
 | 13 | Backup only on apps-vm: `pg_dump` of notebook, `mariadb-dump` of nadom, tar of volume `nadom-image`. Remove the role from infra-vm, the k3s artifacts, `awscli`, and the lifecycle task. | done |
@@ -107,3 +116,9 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 15 | NetworkPolicy per app namespace. `unattended-upgrades` on both guests. | done |
 | 16 | `playbooks/verify.yml` replaces `verify.sh`. Delete `checks/*.sh`. `ansible.posix.firewalld` replaces the `firewall-cmd` shell task. | done |
 | 17 | README: one command, vault, the new backup scope. | done |
+| 18 | Spec: ci-vm with two runners, CI split into check, staging, and prod, two ServiceAccounts per app, Gitea user `pull`. | done |
+| 19 | `host/libvirt.yml` defines ci-vm. Caddy lets ci-vm reach npm and cargo. apps-vm also accepts 22 and 6443 from ci-vm. | done |
+| 20 | `ci/main.yml`: ci-vm nftables, rootless BuildKit, and two rootless Act Runners on ci-vm, next to the old runner. | done |
+| 21 | `ci-staging` and `ci-prod` per app, repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`, Gitea user `pull` and its pull secret, `lab-ci` removed, `REGISTRY_TOKEN` rotated once. Workflows of every `lab` repository move to the two runner labels. Then the runner leaves infra-vm, and apps-vm stops accepting 22 and 6443 from infra-vm. One cutover: deploys need both the new secrets and the new runners. | open |
+| 22 | Gitea: protected `main` and `staging` in app repositories, package cleanup rule. | open |
+| 23 | `verify.yml` checks phases 19–22. | open |

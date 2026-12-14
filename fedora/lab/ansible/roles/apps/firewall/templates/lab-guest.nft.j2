@@ -5,6 +5,8 @@
 define UPLINK = "{{ lab_uplink }}"
 define HOST = 192.168.130.1
 define INFRA = 192.168.130.10
+# Runners move from infra-vm to ci-vm. INFRA keeps 22 and 6443 until phase 21 removes the old runner.
+define CI = 192.168.130.30
 define PRIVATE = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
 
 table inet lab_guest
@@ -16,8 +18,8 @@ table inet lab_guest {
     iifname $UPLINK ct state established,related accept
     iifname $UPLINK meta l4proto { icmp, ipv6-icmp } accept
     iifname $UPLINK udp dport 68 accept
-    iifname $UPLINK tcp dport 22 ip saddr { $HOST, $INFRA } accept
-    iifname $UPLINK tcp dport 6443 ip saddr { $HOST, $INFRA } accept
+    iifname $UPLINK tcp dport 22 ip saddr { $HOST, $INFRA, $CI } accept
+    iifname $UPLINK tcp dport 6443 ip saddr { $HOST, $INFRA, $CI } accept
     iifname $UPLINK tcp dport { 80, 443 } ip saddr $HOST accept
     iifname $UPLINK drop
   }

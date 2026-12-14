@@ -1,0 +1,22 @@
+# Managed by Ansible (roles/ci/buildkit). Rootless buildkitd under user buildkit.
+# The address is inside the RootlessKit namespace; RootlessKit publishes it on
+# {{ ci_address }}:{{ ci_buildkit_port }}. With a CA set, clients must present a certificate.
+root = "{{ ci_home_root }}/buildkit/.local/share/buildkit"
+
+[grpc]
+  address = ["tcp://0.0.0.0:{{ ci_buildkit_port }}"]
+  [grpc.tls]
+    cert = "{{ ci_home_root }}/buildkit/tls/server.pem"
+    key = "{{ ci_home_root }}/buildkit/tls/server-key.pem"
+    ca = "{{ ci_home_root }}/buildkit/tls/ca.pem"
+
+[worker.oci]
+  enabled = true
+  gc = true
+  max-parallelism = {{ ci_buildkit_max_parallelism }}
+  [[worker.oci.gcpolicy]]
+    all = true
+    maxUsedSpace = "{{ ci_buildkit_max_used_space }}"
+
+[worker.containerd]
+  enabled = false

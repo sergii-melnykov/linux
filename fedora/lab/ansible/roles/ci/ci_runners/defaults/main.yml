@@ -1,0 +1,33 @@
+---
+ci_runner_version: 6.1.0
+ci_runner_sha256: c5100ff3c201163080fedd66153c0d80c2941e835ded2df627444ed78a9167d7
+ci_runner_url: "https://dl.gitea.com/gitea-runner/{{ ci_runner_version }}/gitea-runner-{{ ci_runner_version }}-linux-amd64"
+
+# Default job image of both labels, pinned by digest. Workflows that need more
+# tools set `container:` to git.lab.local/lab/ci-tools:<version>.
+ci_job_image: docker.gitea.com/runner-images:ubuntu-24.04@sha256:952327990c9d5bcae2e16886d85cf54d9e59f4ef9e943908da8d8a79b76c0e80
+
+# Read-only mounts into every job: the system CA bundle (it trusts the mkcert root).
+ci_job_ca_mount: /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+
+ci_runners:
+  # Lint, tests, and scanners of any branch. No secret, no cluster, no BuildKit.
+  - name: ci-vm-check
+    user: check
+    label: lab-check
+    capacity: 1
+    volumes:
+      - "{{ ci_job_ca_mount }}"
+    # Named Docker volumes the check workflows may use as caches.
+    extra_valid_volumes:
+      - lab-check-yarn
+      - lab-check-cargo
+  # Image builds, deploys, package publish. Holds the BuildKit client pair.
+  - name: ci-vm-release
+    user: release
+    label: lab-release
+    capacity: 2
+    volumes:
+      - "{{ ci_job_ca_mount }}"
+      - "{{ ci_home_root }}/release/buildkit:/etc/lab/buildkit:ro"
+    extra_valid_volumes: []

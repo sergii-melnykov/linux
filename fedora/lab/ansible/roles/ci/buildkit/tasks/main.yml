@@ -1,0 +1,239 @@
+---
+# Rootless BuildKit under user buildkit, TCP with mutual TLS (spec/ci-deploy.md, Runners).
+# Needs ci_uid from ci_base. The client pair goes to user release only.
+
+- name: BuildKit release archive
+  ansible.builtin.get_url:
+    url: "{{ ci_buildkit_url }}"
+    dest: "/var/cache/buildkit-{{ ci_buildkit_version }}.linux-amd64.tar.gz"
+    checksum: "sha256:{{ ci_buildkit_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+    timeout: 300
+
+- name: BuildKit directory for this version
+  ansible.builtin.file:
+    path: "/opt/buildkit-{{ ci_buildkit_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Unpack BuildKit
+  ansible.builtin.unarchive:
+    src: "/var/cache/buildkit-{{ ci_buildkit_version }}.linux-amd64.tar.gz"
+    dest: "/opt/buildkit-{{ ci_buildkit_version }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "/opt/buildkit-{{ ci_buildkit_version }}/bin/buildkitd"
+
+- name: Current BuildKit version
+  ansible.builtin.file:
+    src: "/opt/buildkit-{{ ci_buildkit_version }}"
+    dest: /opt/buildkit
+    state: link
+  register: ci_buildkit_link
+
+# --- TLS: one CA, a server pair for buildkitd, a client pair for release jobs ---
+
+- name: BuildKit PKI directory
+  ansible.builtin.file:
+    path: "{{ ci_buildkit_pki }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: BuildKit keys
+  community.crypto.openssl_privatekey:
+    path: "{{ ci_buildkit_pki }}/{{ item }}-key.pem"
+    type: ECC
+    curve: secp256r1
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [ca, server, client]
+
+- name: BuildKit CA request
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ ci_buildkit_pki }}/ca-key.pem"
+    common_name: lab ci-vm BuildKit CA
+    basic_constraints: ["CA:TRUE"]
+    basic_constraints_critical: true
+    key_usage: [keyCertSign, cRLSign]
+    key_usage_critical: true
+  register: ci_buildkit_ca_csr
+  changed_when: false
+
+- name: BuildKit CA certificate
+  community.crypto.x509_certificate:
+    path: "{{ ci_buildkit_pki }}/ca.pem"
+    csr_content: "{{ ci_buildkit_ca_csr.csr }}"
+    privatekey_path: "{{ ci_buildkit_pki }}/ca-key.pem"
+    provider: selfsigned
+    selfsigned_not_after: "+3650d"
+    mode: "0644"
+
+- name: BuildKit server and client requests
+  community.crypto.openssl_csr_pipe:
+    privatekey_path: "{{ ci_buildkit_pki }}/{{ item.name }}-key.pem"
+    common_name: "{{ item.cn }}"
+    subject_alt_name: "{{ item.san }}"
+    extended_key_usage: ["{{ item.usage }}"]
+    key_usage: [digitalSignature]
+  loop:
+    - { name: server, cn: ci-vm, san: ["DNS:ci-vm", "IP:{{ ci_address }}"], usage: serverAuth }
+    - { name: client, cn: lab-release, san: ["DNS:lab-release"], usage: clientAuth }
+  loop_control:
+    label: "{{ item.name }}"
+  register: ci_buildkit_leaf_csr
+  changed_when: false
+
+- name: BuildKit server and client certificates
+  community.crypto.x509_certificate:
+    path: "{{ ci_buildkit_pki }}/{{ item.item.name }}.pem"
+    csr_content: "{{ item.csr }}"
+    provider: ownca
+    ownca_path: "{{ ci_buildkit_pki }}/ca.pem"
+    ownca_privatekey_path: "{{ ci_buildkit_pki }}/ca-key.pem"
+    ownca_not_after: "+1825d"
+    mode: "0644"
+  loop: "{{ ci_buildkit_leaf_csr.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: TLS directories of buildkit and release
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0700"
+  loop:
+    - { path: "{{ ci_home_root }}/buildkit/tls", owner: buildkit }
+    - { path: "{{ ci_home_root }}/release/buildkit", owner: release }
+
+- name: Server pair for buildkitd
+  ansible.builtin.copy:
+    src: "{{ ci_buildkit_pki }}/{{ item.src }}"
+    dest: "{{ ci_home_root }}/buildkit/tls/{{ item.dest }}"
+    remote_src: true
+    owner: buildkit
+    group: buildkit
+    mode: "0600"
+  loop:
+    - { src: ca.pem, dest: ca.pem }
+    - { src: server.pem, dest: server.pem }
+    - { src: server-key.pem, dest: server-key.pem }
+  register: ci_buildkit_server_files
+
+# Mounted read-only into lab-release job containers (roles/ci/ci_runners).
+- name: Client pair for release jobs
+  ansible.builtin.copy:
+    src: "{{ ci_buildkit_pki }}/{{ item.src }}"
+    dest: "{{ ci_home_root }}/release/buildkit/{{ item.dest }}"
+    remote_src: true
+    owner: release
+    group: release
+    mode: "0600"
+  loop:
+    - { src: ca.pem, dest: ca.pem }
+    - { src: client.pem, dest: cert.pem }
+    - { src: client-key.pem, dest: key.pem }
+
+# --- Daemon ---
+
+- name: Config directories of buildkit
+  ansible.builtin.file:
+    path: "{{ ci_home_root }}/buildkit/{{ item }}"
+    state: directory
+    owner: buildkit
+    group: buildkit
+    mode: "0700"
+  loop: [.config, .config/buildkit, .config/systemd, .config/systemd/user, .local, .local/share]
+
+- name: buildkitd.toml
+  ansible.builtin.template:
+    src: buildkitd.toml.j2
+    dest: "{{ ci_home_root }}/buildkit/.config/buildkit/buildkitd.toml"
+    owner: buildkit
+    group: buildkit
+    mode: "0600"
+  register: ci_buildkit_config
+
+- name: BuildKit user unit
+  ansible.builtin.template:
+    src: buildkit.service.j2
+    dest: "{{ ci_home_root }}/buildkit/.config/systemd/user/buildkit.service"
+    owner: buildkit
+    group: buildkit
+    mode: "0644"
+  register: ci_buildkit_unit
+
+- name: Start BuildKit
+  become_user: buildkit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid['buildkit'] }}"
+  ansible.builtin.systemd_service:
+    name: buildkit.service
+    scope: user
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Restart BuildKit after a change
+  become_user: buildkit
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid['buildkit'] }}"
+  ansible.builtin.systemd_service:
+    name: buildkit.service
+    scope: user
+    daemon_reload: true
+    state: restarted
+  when: >-
+    ci_buildkit_link is changed or ci_buildkit_server_files is changed
+    or ci_buildkit_config is changed or ci_buildkit_unit is changed
+
+# --- Fail closed: the client pair works, and no certificate means no access ---
+
+- name: BuildKit answers a client with the release certificate
+  ansible.builtin.command:
+    argv:
+      - /opt/buildkit/bin/buildctl
+      - --addr
+      - "tcp://{{ ci_address }}:{{ ci_buildkit_port }}"
+      - --tlsservername
+      - ci-vm
+      - --tlscacert
+      - "{{ ci_buildkit_pki }}/ca.pem"
+      - --tlscert
+      - "{{ ci_buildkit_pki }}/client.pem"
+      - --tlskey
+      - "{{ ci_buildkit_pki }}/client-key.pem"
+      - debug
+      - workers
+  register: ci_buildkit_with_cert
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: ci_buildkit_with_cert.rc == 0
+
+- name: BuildKit refuses a client without a certificate
+  ansible.builtin.command:
+    argv:
+      - /opt/buildkit/bin/buildctl
+      - --timeout
+      - "10"
+      - --addr
+      - "tcp://{{ ci_address }}:{{ ci_buildkit_port }}"
+      - --tlsservername
+      - ci-vm
+      - --tlscacert
+      - "{{ ci_buildkit_pki }}/ca.pem"
+      - debug
+      - workers
+  register: ci_buildkit_without_cert
+  changed_when: false
+  failed_when: ci_buildkit_without_cert.rc == 0

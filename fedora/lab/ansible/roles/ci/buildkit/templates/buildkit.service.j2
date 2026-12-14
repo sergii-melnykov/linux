@@ -1,0 +1,19 @@
+# Managed by Ansible (roles/ci/buildkit). User unit of user buildkit.
+# Based on moby/buildkit examples/systemd/user/buildkit.service; adds a TCP port
+# published by RootlessKit instead of the unix socket proxy.
+[Unit]
+Description=BuildKit, rootless, TCP with mutual TLS
+Documentation=https://github.com/moby/buildkit/blob/master/docs/rootless.md
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=PATH=/opt/buildkit/bin:/usr/bin:/bin:/usr/sbin:/sbin
+ExecStart=/usr/bin/rootlesskit --net=slirp4netns --port-driver=builtin --publish={{ ci_address }}:{{ ci_buildkit_port }}:{{ ci_buildkit_port }}/tcp --copy-up=/etc --disable-host-loopback /opt/buildkit/bin/buildkitd --config={{ ci_home_root }}/buildkit/.config/buildkit/buildkitd.toml
+Restart=always
+RestartSec=5
+Delegate=yes
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target

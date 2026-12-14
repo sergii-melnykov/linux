@@ -1,0 +1,24 @@
+---
+# Docker CE from download.docker.com, pinned. Only the rootless daemon runs.
+ci_docker_version: "5:29.10.2-1~debian.12~bookworm"
+ci_containerd_version: "2.4.3-1~debian.12~bookworm"
+ci_docker_key_url: https://download.docker.com/linux/debian/gpg
+ci_docker_key_fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+
+# Unprivileged users. Each runner has its own rootless dockerd; buildkit runs BuildKit.
+ci_home_root: /var/lib/lab-ci
+ci_users:
+  - check
+  - release
+  - buildkit
+
+# Names the guest resolves itself (rootless daemons copy /etc at start).
+ci_lab_hosts:
+  git.lab.local: 192.168.130.10
+  npm.lab.local: 192.168.130.10
+  cargo.lab.local: 192.168.130.10
+  zot.lab.local: 192.168.130.10
+
+# BuildKit listens on the guest address; mutual TLS and the firewall limit who may connect.
+ci_address: 192.168.130.30
+ci_buildkit_port: 1234
