@@ -1,5 +1,5 @@
 ---
-# One runner: rootless dockerd, config, one-time registration, daemon, image prune.
+# One runner: rootless dockerd, config, one-time registration, daemon, weekly prune.
 - name: "Directories of {{ runner.user }}"
   ansible.builtin.file:
     path: "{{ ci_home_root }}/{{ runner.user }}/{{ item }}"
@@ -40,7 +40,7 @@
     mode: "0644"
   register: ci_docker_unit
 
-- name: "Weekly image prune of {{ runner.user }}"
+- name: "Weekly prune of {{ runner.user }}"
   ansible.builtin.copy:
     dest: "{{ ci_home_root }}/{{ runner.user }}/.config/systemd/user/{{ item.name }}"
     owner: "{{ runner.user }}"
@@ -51,7 +51,7 @@
     - name: docker-prune.service
       content: |
         [Unit]
-        Description=Remove job images and containers unused for a week (named cache volumes stay)
+        Description=Remove job images and containers unused for a week, and every unused volume
         Requires=docker.service
         After=docker.service
 
@@ -59,6 +59,10 @@
         Type=oneshot
         Environment=DOCKER_HOST=unix://%t/docker.sock
         ExecStart=/usr/bin/docker system prune --all --force --filter until=168h
+        # The yarn and cargo caches are named volumes with no size limit: drop them
+        # weekly; the next job fills them again. A running job's volumes are in use
+        # and stay. system prune refuses --volumes with an until filter.
+        ExecStart=/usr/bin/docker volume prune --all --force
     - name: docker-prune.timer
       content: |
         [Unit]

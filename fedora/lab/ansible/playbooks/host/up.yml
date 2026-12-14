@@ -62,6 +62,26 @@
       ansible.builtin.command: cloud-init status --wait
       changed_when: false
 
+# cloud-init grows the root filesystem only at boot. A disk the libvirt play
+# grew under a running guest is grown here. Partition 1 of vda is the ext4 root
+# in the Debian cloud image.
+- name: Grow the root filesystem to the disk
+  hosts: lab
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Grow the root partition
+      ansible.builtin.command:
+        argv: [growpart, /dev/vda, "1"]
+      register: growpart
+      changed_when: growpart.rc == 0
+      failed_when: growpart.rc != 0 and 'NOCHANGE' not in growpart.stdout
+
+    - name: Grow the root filesystem
+      ansible.builtin.command:
+        argv: [resize2fs, /dev/vda1]
+      when: growpart is changed
+
 - name: Point host package clients at infra-vm
   hosts: hypervisor
   connection: local

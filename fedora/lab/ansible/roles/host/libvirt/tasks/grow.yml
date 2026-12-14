@@ -1,0 +1,61 @@
+---
+# A defined guest whose disk_gib in guests.tsv is larger than its disk: grow the
+# qcow2. A running guest sees the new size at once (virsh blockresize); up.yml
+# then grows its root partition and filesystem. Shrinking is refused: the
+# filesystem inside would have to shrink first, and qcow2 is thin anyway.
+- name: "Size of the {{ item.name }} disk"
+  ansible.builtin.command:
+    argv:
+      - qemu-img
+      - info
+      - --output=json
+      - --force-share
+      - "{{ images_dir }}/{{ item.name }}.qcow2"
+  register: grow_info
+  changed_when: false
+
+- name: "Disk sizes of {{ item.name }}"
+  ansible.builtin.set_fact:
+    grow_have: "{{ (grow_info.stdout | from_json)['virtual-size'] | int }}"
+    grow_want: "{{ (item.disk_gib | int) * 1073741824 }}"
+
+- name: "Refuse to shrink the {{ item.name }} disk"
+  ansible.builtin.fail:
+    msg: >-
+      guests.tsv asks for {{ item.disk_gib }} GiB, but the disk of {{ item.name }}
+      is {{ (grow_have | int) // 1073741824 }} GiB. Shrinking a guest disk is not supported.
+  when: grow_have | int > grow_want | int
+
+- name: "State of {{ item.name }}"
+  ansible.builtin.command:
+    argv: [virsh, --connect, "qemu:///system", domstate, "{{ item.name }}"]
+  register: grow_state
+  changed_when: false
+  when: grow_have | int < grow_want | int
+
+- name: "Grow the disk of the running {{ item.name }}"
+  ansible.builtin.command:
+    argv:
+      - virsh
+      - --connect
+      - qemu:///system
+      - blockresize
+      - "{{ item.name }}"
+      - vda
+      - "{{ item.disk_gib }}G"
+  when:
+    - grow_have | int < grow_want | int
+    - grow_state.stdout | trim == 'running'
+
+- name: "Grow the disk of the stopped {{ item.name }}"
+  ansible.builtin.command:
+    argv:
+      - qemu-img
+      - resize
+      - -f
+      - qcow2
+      - "{{ images_dir }}/{{ item.name }}.qcow2"
+      - "{{ item.disk_gib }}G"
+  when:
+    - grow_have | int < grow_want | int
+    - grow_state.stdout | trim != 'running'
