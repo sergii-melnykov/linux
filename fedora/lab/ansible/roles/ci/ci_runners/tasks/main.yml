@@ -50,6 +50,26 @@
   no_log: true
   when: ci_runner_registered.results | rejectattr('stat.exists') | list | length > 0
 
+# Organization lab is private: each runner user pulls the job image (ci-tools)
+# from Gitea Packages with the read-only pull login, outside the job containers.
+- name: Read the Gitea pull login
+  delegate_to: infra-vm
+  run_once: true
+  ansible.builtin.slurp:
+    src: /etc/lab/gitea-pull.env
+  register: ci_gitea_pull_env
+  no_log: true
+
+- name: Docker login of the runner users
+  vars:
+    pull: "{{ dict((ci_gitea_pull_env.content | b64decode).splitlines() | select('search', '=') | map('split', '=', 1)) }}"
+  ansible.builtin.set_fact:
+    ci_pull_dockerconfig:
+      auths:
+        git.lab.local:
+          auth: "{{ (pull.GITEA_PULL_USER ~ ':' ~ pull.GITEA_PULL_TOKEN) | b64encode }}"
+  no_log: true
+
 - name: Set up each runner
   ansible.builtin.include_tasks: runner.yml
   loop: "{{ ci_runners }}"

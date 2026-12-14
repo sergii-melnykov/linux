@@ -93,3 +93,50 @@
   retries: 24
   delay: 5
   until: gitea_identity.rc == 0
+
+# Gitea has no API for package cleanup rules: the play writes the one rule of
+# organization lab (type container, which holds the images and the OCI Helm charts)
+# into its table. The cleanup_packages cron of Gitea applies it every night. The
+# upsert returns a row only when the rule was missing or differed.
+- name: Package cleanup rule of the organization
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/gitea/compose.yml
+      - exec
+      - -T
+      - postgres
+      - psql
+      - -U
+      - gitea
+      - -d
+      - gitea
+      - -v
+      - ON_ERROR_STOP=1
+      - -qtA
+      - -v
+      - "org={{ lab_gitea_org }}"
+      - -v
+      - "keep={{ lab_package_keep_count }}"
+      - -v
+      - "days={{ lab_package_remove_days }}"
+    # On stdin, not -c: psql substitutes :variables only in its input.
+    stdin: >-
+        INSERT INTO package_cleanup_rule
+        (enabled, owner_id, type, keep_count, keep_pattern, remove_days, remove_pattern,
+        match_full_name, created_unix, updated_unix)
+        SELECT true, id, 'container', :keep, '', :days, '', false,
+        extract(epoch FROM now())::bigint, extract(epoch FROM now())::bigint
+        FROM "user" WHERE lower_name = lower(:'org') AND type = 1
+        ON CONFLICT (owner_id, type) DO UPDATE SET
+        enabled = true, keep_count = EXCLUDED.keep_count, keep_pattern = '',
+        remove_days = EXCLUDED.remove_days, remove_pattern = '', match_full_name = false,
+        updated_unix = EXCLUDED.updated_unix
+        WHERE (package_cleanup_rule.enabled, package_cleanup_rule.keep_count,
+        package_cleanup_rule.keep_pattern, package_cleanup_rule.remove_days,
+        package_cleanup_rule.remove_pattern, package_cleanup_rule.match_full_name)
+        IS DISTINCT FROM (true, EXCLUDED.keep_count, '', EXCLUDED.remove_days, '', false)
+        RETURNING id;
+  register: package_cleanup
+  changed_when: package_cleanup.stdout_lines | select('match', '^[0-9]+$') | list | length > 0

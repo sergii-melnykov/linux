@@ -15,7 +15,7 @@ No Nexus. Caddy terminates TLS and reverse-proxies all four. Private OCI has one
 
 Clients:
 
-- `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 20 newest versions of each package and deletes older versions past 30 days. The infra play sets that cleanup rule.
+- `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 20 newest versions of each package and deletes older versions past 30 days. The infra play sets that cleanup rule (type `container`, which also holds the OCI Helm charts). Gitea has no API for it, so the play writes the rule into its table; the nightly `cleanup_packages` cron of Gitea applies it.
 - `pnpm publish` / `npm publish` to `https://npm.lab.local`.
 - `cargo publish --registry kellnr`. `~/.cargo/config.toml` points crates.io at the Kellnr proxy and declares a separate registry for publish.
 - Each Zot upstream has its own prefix: `docker/` for Docker Hub, `ghcr/` for GHCR, `mcr/` for `mcr.microsoft.com`. A path is asked from one upstream only, so a Docker Hub namespace cannot answer for a GHCR image. Zot accepts Docker manifest media types (`http.compat: docker2s2`): mcr and many Docker Hub tags serve only those.
@@ -26,7 +26,7 @@ Clients:
 
 Gitea, Verdaccio, and Kellnr each have their own `admin` and `ci`. Passwords and tokens are generated once on the guest. A later play does not rotate them and does not rewrite Gitea team membership or Kellnr group membership.
 
-- **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces and the Docker login on apps-vm. No token that can write is on apps-vm. If a user named `lab` already exists, the play stops and does not delete it. `REGISTRY_TOKEN` is rotated once, because the old token was stored in app namespaces; a marker file on infra-vm keeps a later play from rotating it again.
+- **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`, which is private: Gitea Packages serves its images only to a login. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces, the Docker login on apps-vm, and the Docker login of the runner users on ci-vm. No token that can write is on apps-vm. If a user named `lab` already exists, the play stops and does not delete it. `REGISTRY_TOKEN` is rotated once, because the old token was stored in app namespaces; a marker file on infra-vm keeps a later play from rotating it again.
 - **Verdaccio.** No organizations. Anonymous read. Publish rights are the names in `ansible/group_vars/registry_access.yml`, starting with `admin` and `ci`. Verdaccio keeps its own passwords; a Gitea login does not publish to npm. The play adds missing htpasswd entries and does not delete extra ones. `max_users: -1` keeps self-registration off.
 - **Kellnr.** Group `lab`, created once. Public crate downloads stay anonymous. Ansible does not assign crate owners.
 - **Zot.** Users `admin` and `pull`, group `lab`, anonymous read, no push for anyone. There is no `ci` user. `pull` reads only; it is the Docker login on apps-vm, because Zot answers the `/v2/` ping of Docker 20.10 with 401 and that daemon then refuses an anonymous pull. Newer Docker and containerd pull anonymously.

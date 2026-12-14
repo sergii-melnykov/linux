@@ -44,7 +44,7 @@
 
 # Fingerprint rule: a secret is written only when it is missing or its source
 # changed (spec/registries-auth.md). The k3s kubeconfig secrets come from the apps play.
-- name: Repositories, organization secrets, deploy keys, and the old runner
+- name: Organization visibility, repositories, branch protection, secrets, and the old runner
   ansible.builtin.command:
     argv:
       - python3
@@ -59,7 +59,9 @@
       CARGO_TOKEN: { env: [/etc/lab/kellnr-ci.env, KELLNR_CI_TOKEN] }
     lab_secrets_spec:
       org: "{{ lab_gitea_org }}"
+      org_visibility: "{{ lab_gitea_org_visibility }}"
       create_repos: "{{ lab_k3s_apps + lab_compose_repos }}"
+      protect_branches: "{{ dict(lab_k3s_apps | product([lab_protected_branches])) }}"
       org_secrets: "{{ dict(lab_org_secrets | zip(lab_org_secrets | map('extract', lab_secret_sources))) }}"
       remove_org_secrets: [DEPLOY_SSH_KEY]
       repo_secrets: "{{ dict(lab_compose_repos | product([{'DEPLOY_SSH_KEY': {'file': '/etc/lab/hostaccess/deploy'}}])) }}"

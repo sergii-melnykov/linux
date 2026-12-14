@@ -1,4 +1,15 @@
 lab_gitea_org: lab
+# Private: Gitea Packages serves images only to a login (the pull secrets, the
+# Docker login on apps-vm, the runner users on ci-vm).
+lab_gitea_org_visibility: private
+# In each repository of lab_k3s_apps: no force push, no deletion.
+lab_protected_branches:
+  - main
+  - staging
+# Gitea Packages cleanup for organization lab: keep the newest 20 versions of each
+# package, delete older versions past 30 days.
+lab_package_keep_count: 20
+lab_package_remove_days: 30
 lab_admin_user: admin
 lab_ci_user: ci
 lab_npm_scope: "@me1a"

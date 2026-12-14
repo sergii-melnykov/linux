@@ -7,7 +7,17 @@
     owner: "{{ runner.user }}"
     group: "{{ runner.user }}"
     mode: "0700"
-  loop: [.config, .config/docker, .config/systemd, .config/systemd/user, runner]
+  loop: [.config, .config/docker, .config/systemd, .config/systemd/user, .docker, runner]
+
+# Read by the runner when it pulls a job image; job containers do not see it.
+- name: "Docker login of {{ runner.user }} to Gitea Packages"
+  ansible.builtin.copy:
+    content: "{{ ci_pull_dockerconfig | to_nice_json }}\n"
+    dest: "{{ ci_home_root }}/{{ runner.user }}/.docker/config.json"
+    owner: "{{ runner.user }}"
+    group: "{{ runner.user }}"
+    mode: "0600"
+  no_log: true
 
 - name: "Rootless dockerd config of {{ runner.user }}"
   ansible.builtin.copy:

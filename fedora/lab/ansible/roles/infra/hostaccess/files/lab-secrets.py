@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Gitea organization and repository state for CI: repositories, Actions secrets, runners.
+"""Gitea organization and repository state for CI: visibility, repositories, branch
+protection, Actions secrets, runners.
 
 Input: JSON in LAB_SECRETS_SPEC.
 
     {
       "org": "lab",
+      "org_visibility": "private",              # public, limited, or private
       "create_repos": ["app", ...],             # created empty and private when missing
+      "protect_branches": {"repo": ["main", ...], ...},  # no force push, no deletion
       "org_secrets": {"NAME": SOURCE, ...},
       "remove_org_secrets": ["NAME", ...],
       "repo_secrets": {"repo": {"NAME": SOURCE, ...}, ...},
@@ -44,8 +47,15 @@ def main():
     prints = read_fingerprints()
     changed = False
 
+    if "org_visibility" in spec:
+        changed |= ensure_visibility(gitea, org, spec["org_visibility"])
+
     for repo in spec.get("create_repos", []):
         changed |= ensure_repo(gitea, org, repo)
+
+    for repo, branches in spec.get("protect_branches", {}).items():
+        for branch in branches:
+            changed |= ensure_protection(gitea, org, repo, branch)
 
     base = f"/api/v1/orgs/{org}/actions/secrets"
     changed |= apply_secrets(gitea, base, f"org/{org}", spec.get("org_secrets", {}), prints)
@@ -95,6 +105,31 @@ def ensure_repo(gitea, org, repo):
         f"/api/v1/orgs/{org}/repos",
         {"name": repo, "private": True, "auto_init": False},
     )
+    return True
+
+
+def ensure_visibility(gitea, org, visibility):
+    current = gitea.call("GET", f"/api/v1/orgs/{org}")
+    if current.get("visibility") == visibility:
+        return False
+    gitea.call("PATCH", f"/api/v1/orgs/{org}", {"visibility": visibility})
+    return True
+
+
+# Pushes stay open to everyone with write access; a protected branch cannot be
+# deleted, and force push is off. The rule may name a branch that does not exist yet.
+PROTECTION = {"enable_push": True, "enable_force_push": False}
+
+
+def ensure_protection(gitea, org, repo, branch):
+    base = f"/api/v1/repos/{org}/{repo}/branch_protections"
+    current = gitea.call("GET", f"{base}/{urllib.parse.quote(branch, safe='')}", missing_ok=True)
+    if current is None:
+        gitea.call("POST", base, {"rule_name": branch, **PROTECTION})
+        return True
+    if all(current.get(key) == value for key, value in PROTECTION.items()):
+        return False
+    gitea.call("PATCH", f"{base}/{urllib.parse.quote(branch, safe='')}", PROTECTION)
     return True
 
 

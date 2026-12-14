@@ -21,7 +21,7 @@ Two Gitea Act Runners on ci-vm, registered to organization `lab` by the ci play.
 - A workflow that reads a secret runs that job on `lab-release`. A `lab-check` job reads no secret.
 - Images are built by rootless `buildkitd` under user `buildkit`, over TCP with mutual TLS. The release runner mounts the client certificate into its jobs. The check runner has none. BuildKit keeps at most 25 GiB of cache and runs at most three steps at once.
 - Caches of `lab-check` jobs (yarn, cargo) are Docker volumes of user `check`. They never reach BuildKit, so a feature branch cannot poison a release image through them.
-- Jobs run in `git.lab.local/lab/ci-tools:<version>`, built from repository `lab/ci-tools`. It brings node, yarn, rust, helm, kubectl, yq, buildx, gitleaks, and cargo-deny at pinned versions with checked downloads. Actions are pinned by commit sha.
+- Jobs run in `git.lab.local/lab/ci-tools:<version>`, built from repository `lab/ci-tools`. The runner pulls it with the read-only `pull` login in the Docker config of its user; job containers do not see that login. It brings node, yarn, rust, helm, kubectl, yq, buildx, gitleaks, and cargo-deny at pinned versions with checked downloads. Actions are pinned by commit sha.
 - No runner holds a kubeconfig. A deploy job reads one from a repository secret.
 
 ## Compose apps
