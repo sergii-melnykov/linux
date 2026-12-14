@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–9 and 11–18 are in the tree; nothing from 11–17 was checked on running guests yet. Phase 10 (host cutover) was done by hand on 2026-12-13, except the README. Phases 19–23 (CI on ci-vm) are open.
+Status: phases 1–9 and 11–20 are in the tree; nothing from 11–20 was checked on running guests yet. Phase 10 (host cutover) was done by hand on 2026-12-13, except the README and the registry data. Phases 21–23 are open.
 
 ## Problem
 
@@ -117,8 +117,8 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 16 | `playbooks/verify.yml` replaces `verify.sh`. Delete `checks/*.sh`. `ansible.posix.firewalld` replaces the `firewall-cmd` shell task. | done |
 | 17 | README: one command, vault, the new backup scope. | done |
 | 18 | Spec: ci-vm with two runners, CI split into check, staging, and prod, two ServiceAccounts per app, Gitea user `pull`. | done |
-| 19 | `host/libvirt.yml` defines ci-vm. Caddy lets ci-vm reach npm and cargo. apps-vm accepts 22 and 6443 from ci-vm instead of infra-vm. ci-vm nftables. | open |
-| 20 | `ci/main.yml`: rootless BuildKit and two rootless Act Runners on ci-vm. Remove the runner from infra-vm. | open |
-| 21 | `ci-staging` and `ci-prod` per app, repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`, Gitea user `pull` and its pull secret, `lab-ci` removed, `REGISTRY_TOKEN` rotated once. Workflows of every `lab` repository move to the two runner labels. | open |
+| 19 | `host/libvirt.yml` defines ci-vm. Caddy lets ci-vm reach npm and cargo. apps-vm also accepts 22 and 6443 from ci-vm. | done |
+| 20 | `ci/main.yml`: ci-vm nftables, rootless BuildKit, and two rootless Act Runners on ci-vm, next to the old runner. | done |
+| 21 | `ci-staging` and `ci-prod` per app, repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`, Gitea user `pull` and its pull secret, `lab-ci` removed, `REGISTRY_TOKEN` rotated once. Workflows of every `lab` repository move to the two runner labels. Then the runner leaves infra-vm, and apps-vm stops accepting 22 and 6443 from infra-vm. One cutover: deploys need both the new secrets and the new runners. | open |
 | 22 | Gitea: protected `main` and `staging` in app repositories, package cleanup rule. | open |
 | 23 | `verify.yml` checks phases 19–22. | open |

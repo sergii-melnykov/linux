@@ -1,0 +1,15 @@
+# Managed by Ansible (roles/ci/ci_runners). Runner {{ runner.name }} of user {{ runner.user }}.
+[Unit]
+Description=Gitea runner {{ runner.name }}
+Requires=docker.service
+After=docker.service
+
+[Service]
+Environment=DOCKER_HOST=unix://%t/docker.sock
+WorkingDirectory={{ ci_home_root }}/{{ runner.user }}/runner
+ExecStart=/usr/local/bin/gitea-runner daemon --config {{ ci_home_root }}/{{ runner.user }}/runner/config.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

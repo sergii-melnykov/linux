@@ -1,6 +1,6 @@
 ---
 # The single run: ansible-playbook playbooks/site.yml -K --ask-vault-pass
-# down.yml and cutover.yml are never imported here.
+# down.yml is never imported here.
 - name: Preflight on the Fedora host
   hosts: hypervisor
   connection: local
@@ -50,6 +50,9 @@
 
 - name: infra-vm
   ansible.builtin.import_playbook: infra/main.yml
+
+- name: ci-vm
+  ansible.builtin.import_playbook: ci/main.yml
 
 - name: apps-vm
   ansible.builtin.import_playbook: apps/main.yml

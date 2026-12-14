@@ -19,6 +19,11 @@
         name: apps-vm
         state: running
 
+    - name: Start ci-vm
+      community.libvirt.virt:
+        name: ci-vm
+        state: running
+
 - name: Wait until lab guests finish cloud-init
   hosts: lab
   gather_facts: false
@@ -35,8 +40,10 @@
       loop:
         - 192.168.130.10
         - 192.168.130.20
+        - 192.168.130.30
         - infra-vm
         - apps-vm
+        - ci-vm
         - git.lab.local
         - npm.lab.local
         - cargo.lab.local

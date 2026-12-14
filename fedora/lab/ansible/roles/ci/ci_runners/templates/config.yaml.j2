@@ -1,0 +1,39 @@
+# Managed by Ansible (roles/ci/ci_runners). Runner {{ runner.name }}.
+log:
+  level: info
+
+runner:
+  file: {{ ci_home_root }}/{{ runner.user }}/runner/.runner
+  capacity: {{ runner.capacity }}
+  timeout: 3h
+  labels:
+    - "{{ runner.label }}:docker://{{ ci_job_image }}"
+
+# The built-in actions/cache server would listen on the guest; jobs use named volumes instead.
+cache:
+  enabled: false
+
+container:
+  # One network per job.
+  network: ""
+  privileged: false
+  # "-": find the user's rootless daemon, but do not mount its socket into job containers.
+  docker_host: "-"
+  force_pull: false
+  options: >-
+    {% for name, ip in ci_lab_hosts.items() %}--add-host={{ name }}:{{ ip }} {% endfor %}
+
+  volumes:
+{% for v in runner.volumes %}
+    - "{{ v }}"
+{% endfor %}
+  valid_volumes:
+{% for v in runner.volumes %}
+    - "{{ v.split(':')[0] }}"
+{% endfor %}
+{% for v in runner.extra_valid_volumes %}
+    - "{{ v }}"
+{% endfor %}
+
+host:
+  workdir_parent: {{ ci_home_root }}/{{ runner.user }}/runner/work

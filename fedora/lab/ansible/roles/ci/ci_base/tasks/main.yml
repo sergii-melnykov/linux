@@ -1,0 +1,175 @@
+---
+# Base of ci-vm: lab names, the mkcert root in the system store, Docker CE packages
+# with the system daemon masked, and the three unprivileged users.
+# ci-vm gets only the mkcert root, never the lab certificate key (no tls role here).
+
+- name: Lab names in /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} lab names (Ansible)"
+    block: |
+      {% for name, ip in ci_lab_hosts.items() %}
+      {{ ip }} {{ name }}
+      {% endfor %}
+
+- name: Trust the lab mkcert root
+  ansible.builtin.copy:
+    src: "{{ lab_tls_dir }}/rootCA.pem"
+    dest: /usr/local/share/ca-certificates/lab-mkcert-root.crt
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update CA certificates
+
+# cloud-init installs Debian's docker.io on every guest and starts it as root.
+# Mask the system units first, so neither that daemon nor the docker-ce postinst
+# starts a rootful dockerd. A masked unit is a link to /dev/null.
+- name: Stop the system Docker daemon from cloud-init
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [docker.socket, docker.service]
+  failed_when: false
+
+- name: Mask the system Docker and containerd units
+  ansible.builtin.file:
+    src: /dev/null
+    dest: "/etc/systemd/system/{{ item }}"
+    state: link
+    force: true
+  loop: [docker.socket, docker.service, containerd.service]
+  register: ci_masked
+
+- name: Reload systemd after masking
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: ci_masked is changed
+
+- name: Remove the system Docker socket
+  ansible.builtin.file:
+    path: /var/run/docker.sock
+    state: absent
+
+- name: Remove Debian's Docker packages
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, containerd, runc]
+    state: absent
+
+- name: Keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker apt key
+  ansible.builtin.get_url:
+    url: "{{ ci_docker_key_url }}"
+    dest: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the Docker apt key fingerprint
+  ansible.builtin.command:
+    argv: [gpg, --show-keys, --with-colons, /etc/apt/keyrings/docker.asc]
+  register: ci_docker_key
+  changed_when: false
+
+- name: Refuse a Docker apt key with an unknown fingerprint
+  ansible.builtin.assert:
+    that:
+      - ci_docker_key_fingerprint in ci_docker_key.stdout
+    fail_msg: "/etc/apt/keyrings/docker.asc is not the key {{ ci_docker_key_fingerprint }}"
+    quiet: true
+
+- name: Docker apt repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/debian
+    suites: [bookworm]
+    components: [stable]
+    architectures: [amd64]
+    signed_by: /etc/apt/keyrings/docker.asc
+
+- name: Docker CE (rootless only) and the tools for user daemons
+  ansible.builtin.apt:
+    name:
+      - "docker-ce={{ ci_docker_version }}"
+      - "docker-ce-cli={{ ci_docker_version }}"
+      - "docker-ce-rootless-extras={{ ci_docker_version }}"
+      - "containerd.io={{ ci_containerd_version }}"
+      - uidmap
+      - dbus-user-session
+      - slirp4netns
+      - acl
+      - nftables
+      - python3-cryptography
+    state: present
+    update_cache: true
+
+- name: Hold the pinned Docker packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [docker-ce, docker-ce-cli, docker-ce-rootless-extras, containerd.io]
+
+- name: Users of the runners and of BuildKit
+  ansible.builtin.user:
+    name: "{{ item }}"
+    home: "{{ ci_home_root }}/{{ item }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+    password: "!"
+    system: false
+  loop: "{{ ci_users }}"
+
+- name: Home directories are private
+  ansible.builtin.file:
+    path: "{{ ci_home_root }}/{{ item }}"
+    state: directory
+    owner: "{{ item }}"
+    group: "{{ item }}"
+    mode: "0700"
+  loop: "{{ ci_users }}"
+
+- name: Read the user table
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Read the subordinate UID table
+  ansible.builtin.slurp:
+    src: /etc/subuid
+  register: ci_subuid
+
+- name: Every user has a subordinate UID range (useradd adds one)
+  ansible.builtin.assert:
+    that:
+      - (ci_subuid.content | b64decode) is search('(?m)^' ~ item ~ ':')
+    fail_msg: "/etc/subuid has no range for {{ item }}"
+    quiet: true
+  loop: "{{ ci_users }}"
+
+- name: Store the user IDs
+  ansible.builtin.set_fact:
+    ci_uid: "{{ ci_uid | default({}) | combine({item: ansible_facts.getent_passwd[item][1] | int}) }}"
+  loop: "{{ ci_users }}"
+
+# A user manager runs without a login session only with linger.
+- name: Keep the user managers running
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ item }}"]
+    creates: "/var/lib/systemd/linger/{{ item }}"
+  loop: "{{ ci_users }}"
+
+- name: Wait for the user managers
+  ansible.builtin.wait_for:
+    path: "/run/user/{{ ci_uid[item] }}/bus"
+    timeout: 60
+  loop: "{{ ci_users }}"
+
+- name: Apply the CA store before any daemon starts
+  ansible.builtin.meta: flush_handlers

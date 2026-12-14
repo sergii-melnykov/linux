@@ -1,0 +1,59 @@
+---
+# Two Gitea runners on ci-vm, each with its own rootless dockerd under its own user
+# (spec/ci-deploy.md, Runners). Needs ci_uid from ci_base. Registers each runner once.
+
+- name: gitea-runner binary
+  ansible.builtin.get_url:
+    url: "{{ ci_runner_url }}"
+    dest: "/usr/local/lib/gitea-runner-{{ ci_runner_version }}"
+    checksum: "sha256:{{ ci_runner_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+    timeout: 120
+
+- name: Current gitea-runner version
+  ansible.builtin.file:
+    src: "/usr/local/lib/gitea-runner-{{ ci_runner_version }}"
+    dest: /usr/local/bin/gitea-runner
+    state: link
+  register: ci_runner_binary
+
+- name: Registration state of each runner
+  ansible.builtin.stat:
+    path: "{{ ci_home_root }}/{{ item.user }}/runner/.runner"
+  loop: "{{ ci_runners }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: ci_runner_registered
+
+- name: Organization registration token from Gitea
+  delegate_to: infra-vm
+  run_once: true
+  ansible.builtin.command:
+    argv:
+      - docker-compose
+      - -f
+      - /etc/lab/gitea/compose.yml
+      - exec
+      - -T
+      - --user
+      - git
+      - gitea
+      - gitea
+      - actions
+      - generate-runner-token
+      - --scope
+      - "{{ lab_gitea_org }}"
+  register: ci_runner_token
+  changed_when: false
+  no_log: true
+  when: ci_runner_registered.results | rejectattr('stat.exists') | list | length > 0
+
+- name: Set up each runner
+  ansible.builtin.include_tasks: runner.yml
+  loop: "{{ ci_runners }}"
+  loop_control:
+    loop_var: runner
+    index_var: runner_index
+    label: "{{ runner.name }}"
