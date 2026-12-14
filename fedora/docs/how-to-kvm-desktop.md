@@ -1,114 +1,109 @@
 <!-- type: how-to -->
 
-# Рабочий стол melnykov на KVM
+# Десктопная виртуалка на KVM вместо VirtualBox
 
-Гость `melnykov` — та же Ubuntu, что раньше была в VirtualBox. Диск переведён в qcow2 и запущен как обычный домен libvirt. `infra-vm` и `apps-vm` этим доменом не управляются и лежат в другом каталоге.
+Гость — обычный домен libvirt на `qemu:///system`, рядом с `infra-vm`, `apps-vm` и `ci-vm`. Экран — SPICE на `127.0.0.1`, открывается в GNOME Connections. VirtualBox на хосте не нужен.
 
-GNOME Connections только показывает уже включённый экран. Пункта «включить виртуалку» в его настройках нет. Иконка **melnykov** в меню приложений делает оба шага: включает домен и открывает свежий SPICE-адрес.
+Все команды ниже — на `qemu:///system`. Чтобы не писать `-c` каждый раз:
 
-## Что где лежит
+```bash
+export LIBVIRT_DEFAULT_URI=qemu:///system
+```
 
-| | |
-| --- | --- |
-| Домен | `melnykov`, подключение `qemu:///system` |
-| Диск | `/var/lib/libvirt/images/melnykov.qcow2` |
-| Исходный VDI | `~/VirtualBox VMs/melnykov/melnykov.vdi` |
-| Копия на момент переноса | `~/VirtualBox VMs/backups/melnykov-2026-12-08-saved` |
-| Иконка | `~/.local/share/applications/melnykov.desktop` |
-| Скрипт иконки | `~/.local/bin/melnykov-open` |
+## Создать гостя с нуля
 
-Машина `pc` (i440fx, BIOS). Диск SATA, сеть user NAT (`10.0.2.15/24`), адаптер e1000, MAC `08:00:27:56:6a:b0`. 6 vCPU, режим `host-passthrough`, 18907 МиБ. Видео `virtio`, экран SPICE только на `127.0.0.1`. Корень диска — LUKS. Пользователь внутри гостя — `sergii-melnykov`.
+Диски `qemu:///system` лежат в `/var/lib/libvirt/images/`. ISO положи туда же: процесс QEMU работает не от твоего пользователя и в `~` без ACL не прочитает.
 
-Исходный VDI не удалён. Не запускай эту систему ещё и в VirtualBox. Получатся два разных диска, а на этом ядре гость VirtualBox и гость QEMU вместе не исполняются.
+```bash
+sudo cp ~/Downloads/ubuntu-24.04-desktop-amd64.iso /var/lib/libvirt/images/
+
+virt-install \
+  --name desk \
+  --osinfo ubuntu24.04 \
+  --memory 8192 --vcpus 4 --cpu host-passthrough \
+  --disk size=40,bus=virtio \
+  --cdrom /var/lib/libvirt/images/ubuntu-24.04-desktop-amd64.iso \
+  --network network=default,model=virtio \
+  --graphics spice,listen=127.0.0.1 --video virtio \
+  --noautoconsole
+```
+
+Аналог в GUI — `virt-manager` → **New VM**.
+
+## Перенести диск из VirtualBox
+
+1. В VirtualBox выключи гостя полностью (не **Save State**).
+2. Если у машины есть снапшоты, диск — цепочка из базового VDI и разностных файлов в `Snapshots/`. Сначала склей их в один VDI, пока VirtualBox ещё установлен:
+
+   ```bash
+   VBoxManage clonemedium disk "<последний diff>.vdi" /tmp/flat.vdi --format VDI
+   ```
+
+3. Конвертируй в qcow2:
+
+   ```bash
+   sudo qemu-img convert -p -f vdi -O qcow2 "<путь>.vdi" /var/lib/libvirt/images/desk.qcow2
+   ```
+
+4. Создай домен поверх готового диска. Контроллер и сетевую карту оставь такими, как в VirtualBox (SATA, e1000), чтобы гость загрузился без смены драйверов:
+
+   ```bash
+   virt-install \
+     --name desk --import \
+     --osinfo ubuntu24.04 \
+     --memory 8192 --vcpus 4 --cpu host-passthrough \
+     --disk path=/var/lib/libvirt/images/desk.qcow2,bus=sata \
+     --network network=default,model=e1000,mac=08:00:27:xx:xx:xx \
+     --graphics spice,listen=127.0.0.1 --video virtio \
+     --noautoconsole
+   ```
+
+   - `mac=` — MAC из настроек VirtualBox. Без него гость увидит новую карту, и привязка в netplan/NetworkManager может не сработать.
+   - Если в VirtualBox был включён **EFI**, добавь `--boot uefi`. Иначе загрузчик не найдётся.
+   - Перейти на `bus=virtio` и `model=virtio` можно позже, через `virsh edit desk`, когда гость уже грузится.
+
+5. Проверь, что гость работает, и только потом удаляй VDI.
 
 ## Включить и открыть экран
 
-Иконка **melnykov** в меню приложений. Если её не видно, закрой обзор приложений и открой снова.
-
-То же самое из терминала сессии. Из скрипта без окна входа `virsh` не пройдёт: нет агента polkit.
-
 ```bash
-virsh -c qemu:///system start melnykov
-virsh -c qemu:///system domdisplay melnykov
+virsh start desk
+virsh domdisplay desk      # spice://127.0.0.1:<порт>
+gnome-connections "$(virsh domdisplay desk)"
 ```
 
-Вторая команда печатает `spice://127.0.0.1:<порт>`. Порт после каждого старта может быть другим. Этот адрес открывай в GNOME Connections.
+Порт после каждого старта может быть другим. Вместо Connections подойдут `virt-viewer` или `virt-manager`.
 
-Выключить гостя изнутри Ubuntu или так:
-
-```bash
-virsh -c qemu:///system shutdown melnykov
-```
-
-На загрузке гость спрашивает пароль диска: `Please enter passphrase for disk QEMU_HARDDISK (dm_crypt_0)`. Это тот же пароль, что был в VirtualBox.
-
-## Размер окна и буфер обмена
-
-Пакет в госте ставится после входа, не с хоста: корень зашифрован, и снаружи в него не записать.
+Чтобы окно меняло разрешение гостя и работал буфер обмена, внутри гостя:
 
 ```bash
 sudo apt install spice-vdagent
 ```
 
-Выйди из сессии и зайди снова. После этого окно Connections меняет разрешение гостя, буфер обмена работает в обе стороны. Перетаскивание файлов не настроено.
+Потом выйди из сессии и зайди снова.
 
-## Иконка
+## VirtualBox → virsh
 
-`~/.local/bin/melnykov-open`:
+| VirtualBox | KVM / libvirt |
+| --- | --- |
+| `VBoxManage list vms` | `virsh list --all` |
+| `VBoxManage startvm X` | `virsh start X` |
+| `controlvm X acpipowerbutton` | `virsh shutdown X` |
+| `controlvm X poweroff` | `virsh destroy X` |
+| `controlvm X savestate` | `virsh managedsave X` |
+| `snapshot X take S` | `virsh snapshot-create-as X S` |
+| `snapshot X restore S` | `virsh snapshot-revert X S` |
+| `modifyvm X --memory N` | `virsh setmaxmem X 8G --config` + `virsh setmem X 8G --config` |
+| автозапуск | `virsh autostart X` |
+| правка любых настроек | `virsh edit X` |
+| `.vdi` | `.qcow2` (снапшоты внутри файла) |
 
-```bash
-#!/bin/bash
-set -euo pipefail
+## Почему KVM лучше VirtualBox на этом хосте
 
-uri="qemu:///system"
-name="melnykov"
+**Один владелец VT-x.** С ядра 6.12 `kvm_intel` включает VT-x при загрузке (`kvm.enable_virt_at_load=1`). VirtualBox 7.2.2+ на ядре 6.16+ на время работы гостя забирает VT-x у `kvm.ko` вызовами `kvm_disable_virtualization` / `kvm_enable_virtualization` и запускает свой гипервизор. Пока работает гость VirtualBox, гости QEMU падают на входе в VM: `KVM: entry failed, hardware error 0x0`. Разработчик VirtualBox прямо называет такой режим неподдерживаемым. Гость на KVM — обычный процесс QEMU, а `kvm.ko` делит VT-x между всеми такими процессами. Поэтому десктоп и лабораторные ВМ работают одновременно.
 
-state="$(virsh -c "${uri}" domstate "${name}")"
-case "${state}" in
-  running) ;;
-  paused) virsh -c "${uri}" resume "${name}" ;;
-  *) virsh -c "${uri}" start "${name}" ;;
-esac
+**Нет модуля вне дерева ядра.** VirtualBox — это `vboxdrv` через akmod. После каждого обновления ядра модуль пересобирается, а при Secure Boot его нужно подписать ключом MOK. KVM уже входит в ядро Fedora, подписывать нечего.
 
-display=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  display="$(virsh -c "${uri}" domdisplay "${name}" || true)"
-  if [[ "${display}" == spice://* ]]; then
-    break
-  fi
-  sleep 1
-done
+**Тот же стек, что у лабы.** libvirt, qcow2, `virsh`, автозапуск с хостом. Те же инструменты, снапшоты и бэкапы, что для `infra-vm` и `apps-vm`.
 
-if [[ "${display}" != spice://* ]]; then
-  notify-send "melnykov" "SPICE address did not appear"
-  exit 1
-fi
-
-exec gnome-connections "${display}"
-```
-
-`~/.local/share/applications/melnykov.desktop`:
-
-```ini
-[Desktop Entry]
-Name=melnykov
-Comment=Включить гостя и открыть экран
-Exec=/home/sergii/.local/bin/melnykov-open
-Icon=org.gnome.Connections
-Terminal=false
-Type=Application
-Categories=Utility;
-StartupNotify=true
-```
-
-Скрипт должен быть исполняемым (`chmod 0755`). Оба файла лежат в домашнем каталоге, не в git.
-
-## Почему это быстрее VirtualBox
-
-Оба варианта на этом хосте используют VT-x. Разница в том, кто им владеет.
-
-С ядра 6.12 модуль `kvm_intel` включает VT-x при загрузке (`kvm.enable_virt_at_load=1`). VirtualBox 7.2.2 и новее на ядре 6.16+ не ведёт гостя как клиента `kvm.ko`. Он берёт и отдаёт VT-x вызовами `kvm_enable_virtualization` / `kvm_disable_virtualization` и на это время запускает свой гипервизор. Пока гость VirtualBox исполняется, гость QEMU падает на входе в VM: `KVM: entry failed, hardware error 0x0`. Одновременная работа двух гипервизоров на этом ядре — отказ, это прямо сказано разработчиком VirtualBox.
-
-`melnykov` — обычный процесс QEMU/KVM, как `infra-vm` и `apps-vm`. `kvm.ko` делит VT-x между такими процессами, поэтому все три гостя работают сразу. Отдельного модуля `vboxdrv` на пути этого гостя нет.
-
-Процессор отдан как `host-passthrough`: гость видит флаги CPU хоста. Экран идёт через virtio-gpu и SPICE на `127.0.0.1`, а не через VMSVGA VirtualBox. Диск оставлен SATA, как в исходной машине, чтобы Ubuntu загрузилась без смены контроллера. Ускорение диска через virtio сюда не входит.
+**Быстрее для гостя.** `host-passthrough` отдаёт гостю все флаги CPU хоста. virtio-gpu + SPICE вместо VMSVGA. При желании диск и сеть переводятся на virtio.

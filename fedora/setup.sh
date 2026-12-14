@@ -71,5 +71,5 @@ else
         echo "All scripts executed successfully."
     fi
 fi
-echo "Reboot if you installed drivers or optional tools (e.g. VirtualBox, NVIDIA) that require it."
+echo "Reboot if NVIDIA drivers were installed or Docker/Wireshark group membership changed."
 echo "====================================="

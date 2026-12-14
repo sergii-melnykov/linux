@@ -41,7 +41,7 @@ Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md
 
 Replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and host Cloudflare Tunnel (all removed from this repo and the host on 2026-12-14): two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Backup covers only the two public Compose apps on apps-vm: `lab-backup.timer` (03:00, `Persistent=true`) uploads `notebook.sql.gz`, `nadom.sql.gz`, and `nadom-image.tar` to `r2:lab-backup/lab/apps/<timestamp>/`. infra-vm and k3s are not backed up. Expiry (30 days under `lab/`, abort incomplete multipart uploads after 7 days) is a lifecycle rule set once in the Cloudflare dashboard. Acceptance is `playbooks/verify.yml`, the last play of `site.yml`. Phase 9 installs `cloudflared` on apps-vm for `housemaster.od.ua` and `notebook.me1a.fyi`. The dashboard move is still manual. Phase 10 is done. Spec: [lab/SPEC.md](lab/SPEC.md).
 
-The Ubuntu desktop guest `melnykov` is a separate KVM domain, not one of the lab guests. Start, the application icon, and why this is faster than VirtualBox: [docs/how-to-kvm-desktop.md](docs/how-to-kvm-desktop.md).
+Desktop VMs outside the lab run as plain KVM/libvirt domains, not VirtualBox. How to create or import one, open its screen, and why KVM is better here: [docs/how-to-kvm-desktop.md](docs/how-to-kvm-desktop.md).
 
 Phase 1 is the libvirt NAT network `lab` (`192.168.130.0/24`, bridge `virbr-lab`). Static DHCP: `infra-vm` `192.168.130.10`, `apps-vm` `192.168.130.20`. The `default` network is unchanged. Phase 1 and phase 2 are the host play `playbooks/host/libvirt.yml`. It reads `roles/host/libvirt/files/` (`network.xml`, `guests.tsv`, `user-data.yaml.tpl`, `debian-12-image.txt`). It does not configure the guests and it does not start them. The guest login is the user who runs the play, with `~/.ssh/id_ed25519.pub`. Both `infra-vm` and `apps-vm` autostart with the host. `down.yml` stops both until the next boot. Re-running `libvirt.yml` does not start a guest that `down.yml` stopped.
 
@@ -62,7 +62,6 @@ Each play under `playbooks/` still runs alone for a partial change, for example 
 ### Applications
 
 - **Google Chrome** - Web browser
-- **Google Antigravity** - AI-powered IDE
 - **Viber** - Messaging application
 - **Telegram** - Messaging application
 
@@ -82,20 +81,13 @@ Each play under `playbooks/` still runs alone for a partial change, for example 
 
 - **SSH** - SSH key generation and configuration
 
-### Optional scripts (manual)
-
-See [`scripts/optional/README.md`](scripts/optional/README.md). Not run by `setup.sh`.
-
-- **install-falcon.sh** — CrowdStrike Falcon agent (G2i Box packages + CID); Fedora-friendly `.deb` unpack + SELinux fix
-- **install-virtualbox.sh** — VirtualBox with Secure Boot MOK key setup and kernel module signing
-- **install-ollama.sh** — Local AI model runner (upstream `ollama.com/install.sh`)
-
 ---
-
 
 ## 🚀 Quick Install
 
-### Option 1: Local Install
+### Local Install
+
+Fresh OS install first (LUKS + Btrfs): [install-luks-btrfs.md](install-luks-btrfs.md). Then:
 
 ```bash
 git clone https://github.com/sergii-melnykov/linux.git
@@ -103,35 +95,22 @@ cd linux/fedora
 sudo bash setup.sh
 ```
 
-### Option 2: Package installs with Ansible
-
-`setup.sh` remains the full entrypoint. [`ansible/workstation.yml`](ansible/workstation.yml) installs the package subset: DNF packages, repos, Flatpak, Docker, and NVIDIA drivers. Needs the `ansible-core` package (`sudo dnf install -y ansible-core`). Run it as the login user.
-
-```bash
-cd linux/fedora/ansible
-ansible-playbook workstation.yml --ask-become-pass
-```
-
-One group: `ansible-playbook workstation.yml --ask-become-pass --tags docker`.
-
-Tags: `update`, `rpm_fusion`, `tools`, `git`, `vscode`, `chrome`, `docker`, `viber`, `telegram`, `nvidia`, `wireshark`, `mkcert`. The `nvidia` tag also enables RPM Fusion. Skip the full upgrade with `--skip-tags update`. Log out and back in after the `docker` or `wireshark` tags so the new group membership applies.
-
 ### Upgrade container / K8s toolchain
 
-After initial setup, bump Docker, mise (global pinned tools from [`config/mise-global.toml`](config/mise-global.toml)), and k3s:
+After initial setup, bump Docker and mise (global pinned tools from [`config/mise-global.toml`](config/mise-global.toml)):
 
 ```bash
 cd linux/fedora
 sudo bash scripts/update-k8s-toolchain.sh
 ```
 
-kubectl / Helm / Minikube / helmfile versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). k3s binary is upgraded but the service is not restarted; run `sudo systemctl restart k3s` when you are ready. Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
+kubectl / Helm / Minikube / helmfile versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
 
 ---
 
 ## 📋 Script Execution Order
 
-The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired numbers). The order is optimized for dependencies. Package steps in this list also have tags in [`ansible/workstation.yml`](ansible/workstation.yml). `setup.sh` still runs the bash scripts.
+The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired numbers). The order is optimized for dependencies.
 
 1. **00_update.sh** - System updates
 2. **01_rpm_fusion.sh** - Third-party repositories
@@ -201,7 +180,6 @@ Scripts detect when run with `sudo` and configure settings for the actual user (
 1. **Reboot** - Required for:
    - NVIDIA drivers
    - Docker group membership to take effect
-   - Optional VirtualBox (see `scripts/optional/install-virtualbox.sh` for MOK enrollment)
 
 2. **GNOME Extensions** - After reboot:
    - Open the "Extensions" app

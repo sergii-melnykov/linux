@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upgrade Docker, mise (global pinned tools), and k3s.
+# Upgrade Docker and mise (global pinned tools).
 # kubectl / Helm / Minikube / helmfile / helm-diff come from mise (config/mise-global.toml).
 set -euo pipefail
 
@@ -110,14 +110,6 @@ capture_helmfile() {
     fi
 }
 
-capture_k3s() {
-    if command -v k3s >/dev/null 2>&1; then
-        k3s --version 2>/dev/null | head -n1 | sed -nE 's/^k3s version ([^ ]+).*/\1/p' || version_na
-    else
-        version_na
-    fi
-}
-
 snapshot_versions() {
     local slot="$1"
     if [[ "${slot}" == "before" ]]; then
@@ -133,7 +125,6 @@ snapshot_versions() {
     versions[helm]="$(capture_helm)"
     versions[helm-diff]="$(capture_helm_diff)"
     versions[helmfile]="$(capture_helmfile)"
-    versions[k3s]="$(capture_k3s)"
 }
 
 print_summary_table() {
@@ -146,7 +137,6 @@ print_summary_table() {
         helm
         helm-diff
         helmfile
-        k3s
     )
     local labels=(
         "Docker Engine"
@@ -157,7 +147,6 @@ print_summary_table() {
         "Helm"
         "Helm plugin: diff"
         "helmfile"
-        "k3s"
     )
 
     log "Summary"
@@ -182,7 +171,6 @@ print_summary_table() {
         printf '%-22s %-26s %-26s %s\n' "${labels[$i]}" "${before}" "${after}" "${changed}"
     done
     echo ""
-    echo "k3s upgraded? Restart when ready: sudo systemctl restart k3s"
     echo "Minikube? Recreate cluster for new Kubernetes: minikube delete && minikube start"
     echo "Pin bumps for kubectl/helm/minikube/helmfile: edit config/mise-global.toml, then re-run this script."
 }
@@ -213,33 +201,12 @@ helm plugin list 2>/dev/null | awk '\''$1 == "diff" { found = 1 } END { exit !fo
     fi
 }
 
-remove_legacy_host_bins() {
-    log "Remove legacy host copies that shadow mise shims"
-    rm -f /usr/local/bin/kubectl /usr/local/bin/minikube /usr/local/bin/helm /usr/local/bin/helmfile
-    dnf remove -y kubectl helm 2>/dev/null || true
-    rm -f /etc/yum.repos.d/kubernetes.repo
-}
-
-update_k3s() {
-    log "k3s (binary only; cluster not restarted)"
-    K3S_RESOLV_CONF="${K3S_RESOLV_CONF:-/run/systemd/resolve/resolv.conf}"
-    K3S_NODE_NAME="${K3S_NODE_NAME:-k3s-home}"
-    K3S_EXEC_ARGS="server --node-name=${K3S_NODE_NAME} --disable=traefik --write-kubeconfig-mode=644 --resolv-conf=${K3S_RESOLV_CONF}"
-    curl -sfL https://get.k3s.io | \
-        INSTALL_K3S_SKIP_START=true \
-        INSTALL_K3S_SKIP_ENABLE=true \
-        INSTALL_K3S_EXEC="${K3S_EXEC_ARGS}" \
-        sh -s - || echo "k3s install skipped (not previously installed)"
-}
-
 log "K8s toolchain update"
 
 snapshot_versions before
 
 update_docker
 update_mise
-remove_legacy_host_bins
-update_k3s
 
 snapshot_versions after
 
