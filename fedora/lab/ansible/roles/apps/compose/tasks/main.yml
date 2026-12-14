@@ -152,7 +152,8 @@
     dest: /etc/lab/nadom/db-init/
     owner: root
     group: root
-    mode: "0644"
+    # 0644 here and 0755 on the script in the next task changed both on every run.
+    mode: preserve
 
 - name: Nadom database init scripts
   ansible.builtin.file:
@@ -257,6 +258,20 @@
     group: root
     mode: "0644"
 
+# kubectl apply prints "configured" for the Endpoints on every run, although the
+# server changes nothing. kubectl diff asks the server: 0 is no difference, 1 is one.
+- name: Compare Ingress with the cluster
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - diff
+      - -f
+      - /etc/lab/compose-ingress.yaml
+  register: ingress_diff
+  changed_when: false
+  failed_when: ingress_diff.rc > 1
+
 - name: Apply Ingress
   ansible.builtin.command:
     argv:
@@ -265,8 +280,7 @@
       - apply
       - -f
       - /etc/lab/compose-ingress.yaml
-  register: ingress_apply
-  changed_when: ingress_apply.stdout is search('created|configured')
+  when: ingress_diff.rc == 1
 
 - name: Apply Docker restart before the guest pulls images
   ansible.builtin.meta: flush_handlers

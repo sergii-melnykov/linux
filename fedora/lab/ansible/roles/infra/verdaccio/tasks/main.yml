@@ -50,7 +50,7 @@
   environment:
     LAB_VERDACCIO_USERS: "{{ verdaccio_publishers | join(',') }}"
   register: publish_env_write
-  changed_when: "'changed' in (publish_env_write.stdout | default(''))"
+  changed_when: "'changed' in (publish_env_write.stdout_lines | default([]))"
   no_log: true
   retries: 12
   delay: 5

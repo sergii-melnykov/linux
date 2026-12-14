@@ -87,7 +87,7 @@
     LAB_ADMIN_USER: "{{ lab_admin_user }}"
     LAB_CI_USER: "{{ lab_ci_user }}"
   register: gitea_identity
-  changed_when: "'changed' in (gitea_identity.stdout | default(''))"
+  changed_when: "'changed' in (gitea_identity.stdout_lines | default([]))"
   no_log: true
   retries: 24
   delay: 5

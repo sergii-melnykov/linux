@@ -181,6 +181,7 @@
       - apply
       - -f
       - /etc/rancher/k3s/zot-pull.yaml
+  changed_when: false
 
 - name: Wait for Zot pull smoke
   ansible.builtin.command:
@@ -191,6 +192,7 @@
       - --for=jsonpath={.status.phase}=Succeeded
       - pod/zot-pull
       - --timeout=180s
+  changed_when: false
 
 - name: CloudNativePG operator
   ansible.builtin.template:

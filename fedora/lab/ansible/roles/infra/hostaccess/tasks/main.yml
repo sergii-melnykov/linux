@@ -44,7 +44,7 @@
     LAB_GITEA_ORG: "{{ lab_gitea_org }}"
     LAB_ORG_SECRETS: "{{ lab_org_secrets | join(',') }}"
   register: org_secrets
-  changed_when: "'changed' in (org_secrets.stdout | default(''))"
+  changed_when: "'changed' in (org_secrets.stdout_lines | default([]))"
   no_log: true
   retries: 12
   delay: 5
@@ -90,7 +90,7 @@
     LAB_KELLNR_ENV: "{{ kellnr_admin_env.content | b64decode }}"
     LAB_ZOT_ENV: "{{ zot_admin_env.content | b64decode }}"
   register: host_files
-  changed_when: "'changed' in (host_files.stdout | default(''))"
+  changed_when: "'changed' in (host_files.stdout_lines | default([]))"
   no_log: true
 
 - name: Sync host client tokens from this guest
@@ -109,5 +109,5 @@
     LAB_KELLNR_ENV: "{{ kellnr_admin_env.content | b64decode }}"
     LAB_ZOT_ENV: "{{ zot_admin_env.content | b64decode }}"
   register: host_sync
-  changed_when: "'changed' in (host_sync.stdout | default(''))"
+  changed_when: "'changed' in (host_sync.stdout_lines | default([]))"
   no_log: true

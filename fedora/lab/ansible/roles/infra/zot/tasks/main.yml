@@ -40,7 +40,7 @@
   environment:
     LAB_ZOT_USERS: "{{ zot_users | join(',') }}"
   register: zot_admin
-  changed_when: "'changed' in (zot_admin.stdout | default(''))"
+  changed_when: "'changed' in (zot_admin.stdout_lines | default([]))"
   no_log: true
 
 - name: Start Zot

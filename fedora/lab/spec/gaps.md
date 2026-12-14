@@ -8,7 +8,7 @@ Found by reading the code on 2026-12-13; rows 27–34 on 2026-12-14. Nothing her
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 22 | The old Act Runner still runs privileged with Docker-in-Docker on infra-vm and mounts the `lab-ci` kubeconfig into every job. apps-vm still accepts 22 and 6443 from infra-vm. | No runner on infra-vm; apps-vm accepts 22 and 6443 only from the host and ci-vm | 21 |
+| 22 | The old Act Runner still runs privileged with Docker-in-Docker on infra-vm and mounts the `lab-ci` kubeconfig into every job. Its task `Job CA bundle` reports changed on every run. apps-vm still accepts 22 and 6443 from infra-vm. | No runner on infra-vm; apps-vm accepts 22 and 6443 only from the host and ci-vm | 21 |
 | 23 | One ServiceAccount `lab-ci` serves staging and prod. The app workflow creates the pull secret from `REGISTRY_TOKEN`, a token that can push. | `ci-staging` and `ci-prod`, repository kubeconfig secrets, user `pull`, pull secret from the apps play, `REGISTRY_TOKEN` rotated once | 21 |
 | 24 | Workflows of the other `lab` repositories (`parsing-platform`, the Compose apps, the publish workflows) run on `ubuntu-latest` and read deploy or publish secrets there. | Jobs that read a secret run on `lab-release`, the rest on `lab-check` | 21 |
 | 25 | No branch protection in app repositories and no package cleanup rule in Gitea. | As in registries-auth.md | 22 |
@@ -20,4 +20,3 @@ Found by reading the code on 2026-12-13; rows 27–34 on 2026-12-14. Nothing her
 | 31 | Zot's three upstreams share one namespace, so `ghcr.io/org/x` can be answered by Docker Hub `org/x`. | One prefix per upstream (`docker/`, `ghcr/`, `mcr/`) and a `rewrite` in k3s `registries.yaml` | 25 |
 | 32 | `notebook-compose.yml` runs a `postgres-s3-backup` sidecar with `backup.env` copied from the host home, and an `adminer` service that the public nginx serves at `/db`. The compose role reads `my.cnf`, `db-init`, and `nginx.conf` from `~/projects/master-nadom` and `~/projects/notebook` and fails without `99-fix-urls.sh`. | No sidecar, no Adminer, config files in `roles/apps/compose/files`, the dump optional | 25 |
 | 33 | The apps-vm nftables drops match only the uplink. A Compose container reaches Pod and Service IPs and ports 22, 6443, and 10250 of the guest. | Containers reach neither the Pod and Service CIDRs nor guest ports | 25 |
-| 34 | `Apply Zot pull smoke` and `Wait for Zot pull smoke` (k3s role) report changed on every run, and the smoke Pod is deleted and created again each time. | A second run reports no change | 25 |

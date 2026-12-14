@@ -183,6 +183,7 @@
     dest: /run/lab-network-live.xml
     content: "{{ live_net.get_xml }}"
     mode: "0600"
+  changed_when: false
 
 - name: Classify the live network against network.xml
   ansible.builtin.command:

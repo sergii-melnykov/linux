@@ -74,7 +74,7 @@
     LAB_CI_USER: "{{ lab_ci_user }}"
     LAB_GITEA_ORG: "{{ lab_gitea_org }}"
   register: kellnr_access
-  changed_when: "'changed' in (kellnr_access.stdout | default(''))"
+  changed_when: "'changed' in (kellnr_access.stdout_lines | default([]))"
   no_log: true
   retries: 12
   delay: 5
