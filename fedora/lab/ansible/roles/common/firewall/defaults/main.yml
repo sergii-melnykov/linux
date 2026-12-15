@@ -1,0 +1,5 @@
+---
+# Set by the play: the lab address this guest must hold, and its rules file
+# (template <name>.j2, installed as /etc/lab/firewall/<name>).
+lab_firewall_address: ""
+lab_firewall_rules: ""

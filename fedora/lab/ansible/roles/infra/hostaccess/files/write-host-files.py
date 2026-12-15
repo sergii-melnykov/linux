@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Write the login user's lab client files. Do not replace a token that is already there."""
+"""Write the login user's lab client files.
+
+Every lab entry is set to the value of the current guest: a missing entry is added,
+and an entry left by an earlier infra-vm is replaced. Lines that do not belong to
+the lab stay as they are. Prints "changed" or "unchanged", never a secret.
+"""
 
 import base64
 import json
 import os
 import pathlib
-import re
-import sys
 import urllib.parse
 
 NPM_REGISTRY = "https://npm.lab.local"
-TOKEN_KEY = "//npm.lab.local/:_authToken"
+NPM_TOKEN_KEY = "//npm.lab.local/:_authToken"
 CARGO_HEADER = "[registries.kellnr]"
+GIT_HOST = "git.lab.local"
 GIT_SECTION = '[credential "https://git.lab.local"]'
-TOKEN_LINE = re.compile(r"(?m)^\s*token\s*=")
 
 
 def main():
@@ -23,41 +26,35 @@ def main():
     kellnr = parse_env(os.environ["LAB_KELLNR_ENV"])
     zot = parse_env(os.environ["LAB_ZOT_ENV"])
     home = pathlib.Path(os.environ["HOME"])
-    ca = os.environ["LAB_CA"]
+    scope = os.environ.get("LAB_NPM_SCOPE", "@me1a")
+    gitea_user = gitea["GITEA_ADMIN_USER"]
+    gitea_token = gitea["GITEA_ADMIN_TOKEN"]
+    git_credentials = home / ".config" / "lab" / "git-credentials"
     changed = False
-    changed |= ensure_npm(
+    changed |= ensure_assignments(
         home / ".npmrc",
-        ca,
-        verdaccio[f"VERDACCIO_TOKEN_{admin}"],
-        os.environ.get("LAB_NPM_SCOPE", "@me1a"),
+        {
+            "registry": NPM_REGISTRY,
+            f"{scope}:registry": NPM_REGISTRY,
+            "//npm.lab.local/:cafile": os.environ["LAB_CA"],
+            NPM_TOKEN_KEY: verdaccio[f"VERDACCIO_TOKEN_{admin}"],
+        },
     )
-    changed |= ensure_cargo_credentials(
+    changed |= ensure_cargo_token(
         home / ".cargo" / "credentials.toml",
         kellnr["KELLNR_SETUP__ADMIN_TOKEN"],
     )
-    changed |= ensure_registry_auth(
+    for config in (
         home / ".docker" / "config.json",
-        "git.lab.local",
-        gitea["GITEA_ADMIN_USER"],
-        gitea["GITEA_ADMIN_TOKEN"],
-    )
-    changed |= ensure_registry_auth(
         home / ".config" / "helm" / "registry" / "config.json",
-        "git.lab.local",
-        gitea["GITEA_ADMIN_USER"],
-        gitea["GITEA_ADMIN_TOKEN"],
-    )
-    git_credentials = home / ".config" / "lab" / "git-credentials"
-    changed |= ensure_git_credentials(
-        git_credentials,
-        gitea["GITEA_ADMIN_USER"],
-        gitea["GITEA_ADMIN_TOKEN"],
-    )
+    ):
+        changed |= ensure_registry_auth(config, GIT_HOST, gitea_user, gitea_token)
+    changed |= ensure_git_credentials(git_credentials, gitea_user, gitea_token)
     changed |= ensure_gitconfig(home / ".gitconfig", git_credentials)
-    changed |= ensure_passwords(
+    changed |= ensure_assignments(
         home / ".config" / "lab" / "credentials",
         {
-            "gitea_user": gitea["GITEA_ADMIN_USER"],
+            "gitea_user": gitea_user,
             "gitea_password": gitea["GITEA_ADMIN_PASSWORD"],
             "verdaccio_user": admin,
             "verdaccio_password": verdaccio[f"VERDACCIO_PASSWORD_{admin}"],
@@ -80,142 +77,98 @@ def parse_env(text):
     return values
 
 
-def assignment(line):
+def assignment_key(line):
     body = line.strip()
     if not body or body[0] in "#;" or "=" not in body:
         return None
-    key, value = body.split("=", 1)
-    return key.strip(), value.strip()
+    return body.split("=", 1)[0].strip()
 
 
-def ensure_npm(path, ca, token, scope):
-    wanted = {
-        "registry": NPM_REGISTRY,
-        f"{scope}:registry": NPM_REGISTRY,
-        "//npm.lab.local/:cafile": ca,
-    }
-    previous = path.read_text() if path.exists() else ""
+def ensure_assignments(path, wanted):
+    """Set key=value lines: one line per wanted key, other lines untouched."""
     seen = set()
     out = []
-    token_seen = False
-    for line in previous.splitlines():
-        parsed = assignment(line)
-        if parsed is None:
+    for line in read_lines(path):
+        key = assignment_key(line)
+        if key not in wanted:
             out.append(line)
-            continue
-        key, _value = parsed
-        if key == TOKEN_KEY:
-            if token_seen:
-                continue
-            token_seen = True
-            out.append(line)
-            continue
-        if key in wanted:
-            if key in seen:
-                continue
+        elif key not in seen:
             seen.add(key)
             out.append(f"{key}={wanted[key]}")
+    out += [f"{key}={value}" for key, value in wanted.items() if key not in seen]
+    return write_lines(path, out)
+
+
+def ensure_cargo_token(path, token):
+    wanted = "token = " + json.dumps(token)
+    section = ""
+    found = False
+    out = []
+    for line in read_lines(path):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped
+        if section == CARGO_HEADER and stripped.startswith("token"):
+            if not found:
+                out.append(wanted)
+            found = True
             continue
         out.append(line)
-    for key, value in wanted.items():
-        if key not in seen:
-            out.append(f"{key}={value}")
-    if not token_seen:
-        out.append(f"{TOKEN_KEY}={token}")
-    text = "\n".join(out).rstrip("\n") + "\n"
-    return write_if_changed(path, text, 0o600)
-
-
-def ensure_cargo_credentials(path, token):
-    previous = path.read_text() if path.exists() else ""
-    if TOKEN_LINE.search(previous):
-        write_secret_mode(path)
-        return False
-    line = "token = " + json.dumps(token)
-    if CARGO_HEADER in previous:
-        text = previous.replace(CARGO_HEADER, CARGO_HEADER + "\n" + line, 1)
-        if not text.endswith("\n"):
-            text += "\n"
-    else:
-        block = CARGO_HEADER + "\n" + line + "\n"
-        text = previous
-        if text and not text.endswith("\n"):
-            text += "\n"
-        if text and not text.endswith("\n\n"):
-            text += "\n"
-        text += block
-    return write_if_changed(path, text, 0o600)
+    if not found and CARGO_HEADER in out:
+        out.insert(out.index(CARGO_HEADER) + 1, wanted)
+    elif not found:
+        if out and out[-1].strip():
+            out.append("")
+        out += [CARGO_HEADER, wanted]
+    return write_lines(path, out)
 
 
 def ensure_registry_auth(path, host, user, token):
-    previous = {}
-    if path.exists():
-        previous = json.loads(path.read_text())
-    data = dict(previous)
+    data = json.loads(path.read_text()) if path.exists() else {}
     auths = dict(data.get("auths") or {})
-    if host in auths:
-        write_secret_mode(path)
-        return False
+    entry = dict(auths.get(host) or {})
     raw = base64.b64encode(f"{user}:{token}".encode()).decode()
-    auths[host] = {"auth": raw}
+    if entry.get("auth") == raw:
+        path.chmod(0o600)
+        return False
+    entry["auth"] = raw
+    auths[host] = entry
     data["auths"] = auths
-    text = json.dumps(data, indent=2) + "\n"
-    return write_if_changed(path, text, 0o600)
+    return write_if_changed(path, json.dumps(data, indent=2) + "\n", 0o600)
 
 
 def ensure_git_credentials(path, user, token):
-    previous = path.read_text() if path.exists() else ""
-    if "git.lab.local" in previous:
-        write_secret_mode(path)
-        return False
     quoted_user = urllib.parse.quote(user, safe="")
     quoted_token = urllib.parse.quote(token, safe="")
-    line = f"https://{quoted_user}:{quoted_token}@git.lab.local"
-    text = previous
-    if text and not text.endswith("\n"):
-        text += "\n"
-    text += line + "\n"
-    return write_if_changed(path, text, 0o600)
+    wanted = f"https://{quoted_user}:{quoted_token}@{GIT_HOST}"
+    lines = read_lines(path)
+    out = [wanted if GIT_HOST in line else line for line in lines]
+    if wanted not in out:
+        out.append(wanted)
+    return write_lines(path, out)
 
 
 def ensure_gitconfig(path, credentials_path):
     previous = path.read_text() if path.exists() else ""
     if GIT_SECTION in previous:
         return False
-    helper = "\thelper = store --file " + str(credentials_path)
-    block = GIT_SECTION + "\n" + helper + "\n"
     text = previous
     if text and not text.endswith("\n"):
         text += "\n"
-    text += block
+    text += GIT_SECTION + "\n\thelper = store --file " + str(credentials_path) + "\n"
     return write_if_changed(path, text, 0o644)
 
 
-def ensure_passwords(path, wanted):
-    previous = path.read_text() if path.exists() else ""
-    present = set()
-    out = []
-    for line in previous.splitlines():
-        parsed = assignment(line)
-        if parsed is not None:
-            present.add(parsed[0])
-        out.append(line)
-    changed = False
-    for key, value in wanted.items():
-        if key in present:
-            continue
-        out.append(f"{key}={value}")
-        changed = True
-    if not changed and path.exists():
-        write_secret_mode(path)
-        return False
-    text = "\n".join(out).rstrip("\n") + "\n"
-    return write_if_changed(path, text, 0o600)
+def read_lines(path):
+    return path.read_text().splitlines() if path.exists() else []
 
 
-def write_secret_mode(path):
-    if path.exists():
+def write_lines(path, lines):
+    """Write a secret file. An unchanged list of lines leaves the file's bytes alone."""
+    if path.exists() and lines == read_lines(path):
         path.chmod(0o600)
+        return False
+    return write_if_changed(path, "\n".join(lines).rstrip("\n") + "\n", 0o600)
 
 
 def write_if_changed(path, text, mode):

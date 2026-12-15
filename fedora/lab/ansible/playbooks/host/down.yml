@@ -19,3 +19,16 @@
       community.libvirt.virt:
         name: ci-vm
         state: shutdown
+
+    # state: shutdown only asks the guest to power off. Without this wait a
+    # following up.yml sees a guest that is still stopping as running, leaves
+    # it alone, and then waits for an SSH that never comes.
+    - name: Wait until the guests are off
+      community.libvirt.virt:
+        name: "{{ item }}"
+        command: status
+      loop: [infra-vm, apps-vm, ci-vm]
+      register: guest_status
+      until: guest_status.status == "shutdown"
+      retries: 60
+      delay: 5

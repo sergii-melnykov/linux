@@ -1,5 +1,0 @@
----
-- name: Reload lab firewall
-  ansible.builtin.systemd:
-    name: lab-firewall
-    state: reloaded

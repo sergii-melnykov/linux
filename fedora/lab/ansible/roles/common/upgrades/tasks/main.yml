@@ -13,3 +13,11 @@
     owner: root
     group: root
     mode: "0644"
+
+- name: Reboot at 04:30 when an upgrade needs one
+  ansible.builtin.copy:
+    src: 52lab-reboot
+    dest: /etc/apt/apt.conf.d/52lab-reboot
+    owner: root
+    group: root
+    mode: "0644"

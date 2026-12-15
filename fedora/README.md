@@ -39,25 +39,33 @@ Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md
 
 #### Lab VMs
 
-Replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and host Cloudflare Tunnel (all removed from this repo and the host on 2026-12-14): two Debian 12 KVM guests (infra + apps). **Minikube / `:5050` stay.** Phase 4 has PostgreSQL, Gitea, Caddy for `https://git.lab.local`, Verdaccio at `https://npm.lab.local`, Kellnr at `https://cargo.lab.local`, Zot at `https://zot.lab.local`, and an Act Runner with the Docker executor. Phase 5 installs single-node k3s on apps-vm with stock Traefik and `registries.yaml` (`docker.io` and `ghcr.io` through Zot, `git.lab.local` to Gitea Packages). Phase 6 puts the apps-vm kubeconfig on the infra-vm Act Runner (`https://192.168.130.20:6443`, mounted into every job container), applies a Pod that pulls `docker.io/library/busybox:1.36.1` through Zot, publishes `lab-smoke@1.0.0` to `https://npm.lab.local`, publishes `lab-smoke` `1.0.0` to `https://cargo.lab.local`, and pushes `git.lab.local/lab/lab-smoke:1.0.0` and chart `lab-smoke` `1.0.0` to `oci://git.lab.local/lab`. Backup covers only the two public Compose apps on apps-vm: `lab-backup.timer` (03:00, `Persistent=true`) uploads `notebook.sql.gz`, `nadom.sql.gz`, and `nadom-image.tar` to `r2:lab-backup/lab/apps/<timestamp>/`. infra-vm and k3s are not backed up. Expiry (30 days under `lab/`, abort incomplete multipart uploads after 7 days) is a lifecycle rule set once in the Cloudflare dashboard. Acceptance is `playbooks/verify.yml`, the last play of `site.yml`. Phase 9 installs `cloudflared` on apps-vm for `housemaster.od.ua` and `notebook.me1a.fyi`. The dashboard move is still manual. Phase 10 is done. Spec: [lab/SPEC.md](lab/SPEC.md).
+Three Debian 12 KVM guests on the libvirt NAT network `lab` (`192.168.130.0/24`), built and configured by one Ansible run. They replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and the host Cloudflare Tunnel. **Minikube and `:5050` stay.**
 
-Desktop VMs outside the lab run as plain KVM/libvirt domains, not VirtualBox. How to create or import one, open its screen, and why KVM is better here: [docs/how-to-kvm-desktop.md](docs/how-to-kvm-desktop.md).
-
-Phase 1 is the libvirt NAT network `lab` (`192.168.130.0/24`, bridge `virbr-lab`). Static DHCP: `infra-vm` `192.168.130.10`, `apps-vm` `192.168.130.20`. The `default` network is unchanged. Phase 1 and phase 2 are the host play `playbooks/host/libvirt.yml`. It reads `roles/host/libvirt/files/` (`network.xml`, `guests.tsv`, `user-data.yaml.tpl`, `debian-12-image.txt`). It does not configure the guests and it does not start them. The guest login is the user who runs the play, with `~/.ssh/id_ed25519.pub`. Both `infra-vm` and `apps-vm` autostart with the host. `down.yml` stops both until the next boot. Re-running `libvirt.yml` does not start a guest that `down.yml` stopped.
-
-Phase 3 issues one mkcert certificate for `git.lab.local`, `npm.lab.local`, `cargo.lab.local`, `zot.lab.local`, `nadom.lab.local`, and `notebook.lab.local`, plus `sslip-cert.pem` for `*.192.168.130.20.sslip.io`. It maps the `lab.local` names in `/etc/hosts`. The guest plays copy `cert.pem`, `key.pem`, and `rootCA.pem` to `/etc/lab/tls`. The apps play copies the sslip pair and installs it as Traefik's default certificate. Files stay in `~/.local/share/lab/tls`. Run the plays as the login user so mkcert uses that user's CA, not root's.
-
-Secrets live in `lab/ansible/group_vars/all/vault.yml`, an `ansible-vault` file: the Cloudflare tunnel token and the R2 account id and keys (key scoped to bucket `lab-backup`). Fill it once with `ansible-vault edit`; the run fails while a value is `CHANGE_ME`. Nothing else is placed on a guest by hand. Compose apps start only after their images exist in Gitea Packages: run the app's `workflow_dispatch` build, then run the apps play again. In the Cloudflare dashboard, point `housemaster.od.ua` at `http://127.0.0.1:9002` and `notebook.me1a.fyi` at `http://127.0.0.1:9001`, then remove only those two hostnames from the host tunnel. Leave the host `cloudflared` unit running.
+| Guest | Address | Runs |
+| --- | --- | --- |
+| `infra-vm` | `192.168.130.10` | Caddy, Gitea + PostgreSQL (`git.lab.local`), Verdaccio (`npm.lab.local`), Kellnr (`cargo.lab.local`), Zot (`zot.lab.local`) |
+| `apps-vm` | `192.168.130.20` | single-node k3s with stock Traefik, Docker Compose for `nadom` and `notebook`, `cloudflared` |
+| `ci-vm` | `192.168.130.30` | two rootless Gitea runners (`lab-check`, `lab-release`) and rootless BuildKit |
 
 ```bash
 cd lab/ansible
 ansible-galaxy collection install -r requirements.yml
-ansible-vault encrypt group_vars/all/vault.yml                 # once; then: ansible-vault edit group_vars/all/vault.yml
+ansible-vault edit group_vars/all/vault.yml                    # once: tunnel token and R2 keys
 ansible-playbook playbooks/site.yml -K --ask-vault-pass        # the whole lab, ends with verify.yml; safe to repeat
-ansible-playbook playbooks/host/down.yml -K                    # shut down both guests (never part of site.yml)
+ansible-playbook playbooks/host/down.yml -K                    # shut down the three guests (never part of site.yml)
 ```
 
-Each play under `playbooks/` still runs alone for a partial change, for example `ansible-playbook playbooks/apps/main.yml --ask-vault-pass`.
+- Run as the login user, not root: mkcert uses that user's CA, and the guest login is that user with `~/.ssh/id_ed25519.pub`.
+- The run fails while a vault value is `CHANGE_ME`. Nothing else is placed on a guest by hand.
+- Each play under `playbooks/` also runs alone for a partial change, for example `ansible-playbook playbooks/apps/main.yml --ask-vault-pass`.
+- The guests autostart with the host. `down.yml` stops them until the next boot.
+- Compose apps start only after their images exist in Gitea Packages: run the app's `workflow_dispatch` build, then the apps play again.
+- Cloudflare is set by hand, once: tunnel hostnames, Access policies, and the R2 lifecycle rule.
+- Only the two Compose apps on apps-vm are backed up, to R2. infra-vm, ci-vm, and k3s are not.
+
+Everything else is in the spec: [lab/SPEC.md](lab/SPEC.md).
+
+Desktop VMs outside the lab run as plain KVM/libvirt domains, not VirtualBox. How to create or import one, open its screen, and why KVM is better here: [docs/how-to-kvm-desktop.md](docs/how-to-kvm-desktop.md).
 
 ### Applications
 

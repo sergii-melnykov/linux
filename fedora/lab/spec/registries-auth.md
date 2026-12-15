@@ -26,8 +26,8 @@ Clients:
 
 Gitea, Verdaccio, and Kellnr each have their own `admin` and `ci`. Passwords and tokens are generated once on the guest. A later play does not rotate them and does not rewrite Gitea team membership or Kellnr group membership.
 
-- **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`, which is private: Gitea Packages serves its images only to a login. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces, the Docker login on apps-vm, and the Docker login of the runner users on ci-vm. No token that can write is on apps-vm. If a user named `lab` already exists, the play stops and does not delete it. `REGISTRY_TOKEN` is rotated once, because the old token was stored in app namespaces; a marker file on infra-vm keeps a later play from rotating it again.
-- **Verdaccio.** No organizations. Anonymous read. Publish rights are the names in `ansible/group_vars/registry_access.yml`, starting with `admin` and `ci`. Verdaccio keeps its own passwords; a Gitea login does not publish to npm. The play adds missing htpasswd entries and does not delete extra ones. `max_users: -1` keeps self-registration off.
+- **Gitea.** Backed by PostgreSQL. Registration is closed. `admin` is the site admin and owns organization `lab`, which is private: Gitea Packages serves its images only to a login. `ci` is not a site admin and can publish packages into `lab`. `pull` can only read packages of `lab`; its token is the pull secret in app namespaces, the Docker login on apps-vm, and the Docker login of the runner users on ci-vm. No token that can write is on apps-vm. If a user named `lab` already exists, the play stops and does not delete it.
+- **Verdaccio.** No organizations. Anonymous read. The lab scope `lab_npm_scope` (`@me1a`) has its own rule with no uplink, so a package of that name on npmjs is never merged in. Publish rights exist only in that scope, for the names in `ansible/group_vars/all/registry_access.yml`, starting with `admin` and `ci`. Every other name is a read-only proxy of npmjs. Verdaccio keeps its own passwords; a Gitea login does not publish to npm. The play adds missing htpasswd entries and does not delete extra ones. `max_users: -1` keeps self-registration off.
 - **Kellnr.** Group `lab`, created once. Public crate downloads stay anonymous. Ansible does not assign crate owners.
 - **Zot.** Users `admin` and `pull`, group `lab`, anonymous read, no push for anyone. There is no `ci` user. `pull` reads only; it is the Docker login on apps-vm, because Zot answers the `/v2/` ping of Docker 20.10 with 401 and that daemon then refuses an anonymous pull. Newer Docker and containerd pull anonymously.
 
@@ -44,6 +44,7 @@ The infra play writes the laptop's files for `admin`, so `git`, `pnpm`, `cargo`,
 - One Gitea token serves git, docker, and helm.
 - npm and Cargo tokens are their own. The Cargo token goes to `~/.cargo/credentials.toml`, never to `config.toml`.
 - Admin UI passwords live in `~/.config/lab/credentials`.
+- Every lab entry in those files follows the current infra-vm: a missing entry is added, an entry from an earlier guest is replaced. Lines that are not the lab's are not touched.
 - Running the host mkcert play again does not remove those tokens.
 
 ## Repository secrets
@@ -53,10 +54,10 @@ Each app repository `lab/<app>` holds:
 - `KUBECONFIG_STAGING` and `KUBECONFIG_PROD`: written by the apps play, see [ci-deploy.md](ci-deploy.md).
 - `STAGING_INFRA_VALUES`, `STAGING_SERVICES_VALUES`, `PROD_INFRA_VALUES`, `PROD_SERVICES_VALUES`: app secrets, set by hand, not in git.
 
-`lab/master-nadom` and `lab/notebook` hold `DEPLOY_SSH_KEY` instead.
+`lab/master-nadom` and `lab/notebook` hold instead `DEPLOY_SSH_KEY`, the key of that one project, and `DEPLOY_KNOWN_HOSTS`, the SSH host key line of apps-vm. The apps play writes `DEPLOY_KNOWN_HOSTS` under the fingerprint rule, so a rebuilt apps-vm gets a new one.
 
 A repository in `lab_k3s_apps` that does not exist is created by the play, empty and private.
 
-**Fingerprint rule.** Gitea never returns a secret, so the play keeps a SHA-256 of each secret's source in `/etc/lab/hostaccess/fingerprints` on infra-vm. It writes a secret when the secret is missing or its fingerprint differs, and at no other time. A repeated run writes nothing. A rebuilt apps-vm gets new kubeconfig secrets on the next run. The one rotation of `REGISTRY_TOKEN` goes through the same rule.
+**Fingerprint rule.** Gitea never returns a secret, so the play keeps a SHA-256 of each secret's source in `/etc/lab/hostaccess/fingerprints` on infra-vm. It writes a secret when the secret is missing or its fingerprint differs, and at no other time. A repeated run writes nothing. A rebuilt apps-vm gets new kubeconfig secrets on the next run.
 
-Branches `main` and `staging` are protected: no force push, no deletion. The infra play sets the protection for each repository in `lab_k3s_apps`.
+Branches `main` and `staging` are protected: no force push, no deletion. The infra play sets the protection for each repository in `lab_k3s_apps` and `lab_compose_repos`, and for `lab/ci-tools`.

@@ -23,50 +23,23 @@
   register: lab_clients
   changed_when: lab_clients.stdout == "changed"
 
-- name: Docker cert directory for Zot
+- name: Docker cert directories for Zot and Gitea Packages
   ansible.builtin.file:
-    path: /etc/docker/certs.d/zot.lab.local
+    path: "/etc/docker/certs.d/{{ item }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
   become: true
+  loop: [zot.lab.local, git.lab.local]
 
-- name: Docker cert directory for Gitea Packages
-  ansible.builtin.file:
-    path: /etc/docker/certs.d/git.lab.local
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-
-- name: Zot CA for the host docker daemon
+- name: Lab CA for the host docker daemon
   ansible.builtin.copy:
     src: "{{ lab_tls_dir }}/rootCA.pem"
-    dest: /etc/docker/certs.d/zot.lab.local/ca.crt
+    dest: "/etc/docker/certs.d/{{ item }}/ca.crt"
     owner: root
     group: root
     mode: "0644"
   become: true
-  notify: Reload Docker
-
-- name: Gitea Packages CA for the host docker daemon
-  ansible.builtin.copy:
-    src: "{{ lab_tls_dir }}/rootCA.pem"
-    dest: /etc/docker/certs.d/git.lab.local/ca.crt
-    owner: root
-    group: root
-    mode: "0644"
-  become: true
-  notify: Reload Docker
-
-- name: No Zot mirror in the host Docker daemon (Zot paths carry a prefix)
-  ansible.builtin.command:
-    argv:
-      - python3
-      - "{{ role_path }}/files/merge-docker-mirror.py"
-  become: true
-  register: docker_mirror
-  changed_when: docker_mirror.stdout == "changed"
+  loop: [zot.lab.local, git.lab.local]
   notify: Reload Docker

@@ -6,6 +6,10 @@ After=docker.service
 
 [Service]
 Environment=DOCKER_HOST=unix://%t/docker.sock
+# The runner fetches actions through the egress proxy.
+{% for name, value in lab_proxy_env.items() %}
+Environment={{ name }}={{ value }}
+{% endfor %}
 WorkingDirectory={{ ci_home_root }}/{{ runner.user }}/runner
 ExecStart=/usr/local/bin/gitea-runner daemon --config {{ ci_home_root }}/{{ runner.user }}/runner/config.yaml
 Restart=always

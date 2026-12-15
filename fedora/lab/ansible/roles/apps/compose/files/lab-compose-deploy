@@ -1,15 +1,16 @@
 #!/bin/bash
 # Managed by Ansible (roles/apps/compose). The forced command of user deploy.
 #
-# The deploy key in authorized_keys runs only this script; the client's command
-# line arrives in SSH_ORIGINAL_COMMAND as "<project> <sha>". As deploy, the script
-# checks it and runs itself again as root through one sudoers line. As root it
-# checks the arguments again, sets APP_TAG in the project's env file, pulls, and
-# starts the project. Nothing else can be asked over that key.
+# Each deploy key in authorized_keys runs only "lab-compose-deploy <project>", so
+# the project comes from the key and not from the client. The client's command
+# line arrives in SSH_ORIGINAL_COMMAND as "<sha>". As deploy, the script checks
+# both and runs itself again as root through one sudoers line. As root it checks
+# the arguments again, sets APP_TAG in the project's env file, pulls, and starts
+# the project. Nothing else can be asked over a key.
 set -euo pipefail
 
 usage() {
-  echo "usage: <nadom|notebook> <40-character hex sha>" >&2
+  echo "usage: <40-character hex sha>" >&2
   exit 2
 }
 
@@ -20,10 +21,12 @@ check() {
 }
 
 if [[ $EUID -ne 0 ]]; then
-  # Split "<project> <sha>" on whitespace, without glob expansion.
+  [[ $# -eq 1 ]] || usage
+  # Split the client's line on whitespace, without glob expansion.
   read -r -a args <<<"${SSH_ORIGINAL_COMMAND:-}"
-  check "${args[@]}"
-  exec sudo -n /usr/local/sbin/lab-compose-deploy "${args[0]}" "${args[1]}"
+  [[ ${#args[@]} -eq 1 ]] || usage
+  check "$1" "${args[0]}"
+  exec sudo -n /usr/local/sbin/lab-compose-deploy "$1" "${args[0]}"
 fi
 
 check "$@"

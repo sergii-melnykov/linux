@@ -1,0 +1,27 @@
+# Egress proxy of ci-vm (spec/network-security.md, Egress proxy). Not on the
+# lab-infra network: it has no path to the other services of this guest.
+services:
+  squid:
+    image: ubuntu/squid:6.6-24.04_edge
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
+    ports:
+      - "3128:3128"
+    volumes:
+      - /etc/lab/squid/squid.conf:/etc/squid/squid.conf:ro
+      - /etc/lab/squid/allowlist.txt:/etc/squid/lab-allowlist.txt:ro
+      - squid-cache:/var/spool/squid
+      - squid-log:/var/log/squid
+    # The entrypoint copies the Squid logs to stdout.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  squid-cache:
+  squid-log:

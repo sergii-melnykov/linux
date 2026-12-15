@@ -102,5 +102,64 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: cnpg-system
+---
+# For an Ingress that has only sslip hosts: Traefik answers the host and gives
+# 403 to a Pod. The chart names it <namespace>-lab-host-only@kubernetescrd.
+# The stock admin role of CI does not cover traefik.io, so a chart cannot change it.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: lab-host-only
+  namespace: {{ ns }}
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.130.1/32
+---
+# A release in this namespace cannot request the memory of the other namespaces
+# or of the Compose apps. The stock admin role of CI reads quotas and limit
+# ranges but cannot change them.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: lab-memory
+  namespace: {{ ns }}
+spec:
+  hard:
+    requests.memory: {{ lab_k3s_quota[ns] }}
+---
+# The quota refuses a Pod with a container that requests no memory. Such a
+# container (an init container, a sidecar) gets this request. No limit is set.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: lab-memory
+  namespace: {{ ns }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        memory: 64Mi
 {% endfor %}
 {% endfor %}
+---
+# The probe route of verify.yml (spec/network-security.md, k3s). It carries the
+# Middleware of this namespace and has no backend: noop@internal answers 418 to
+# the host, and the Middleware answers 403 to everyone else.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: lab-probe
+  namespace: {{ lab_k3s_apps | first }}-staging
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`{{ lab_probe_host }}`)
+      middlewares:
+        - name: lab-host-only
+      services:
+        - kind: TraefikService
+          name: noop@internal
+  tls: {}

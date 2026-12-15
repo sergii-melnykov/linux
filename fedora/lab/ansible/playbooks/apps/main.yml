@@ -2,26 +2,17 @@
 - name: Configure apps-vm
   hosts: apps
   become: true
-  pre_tasks:
-    - name: Install the QEMU guest agent
-      ansible.builtin.apt:
-        name: qemu-guest-agent
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
-
-    - name: Start the QEMU guest agent
-      ansible.builtin.systemd:
-        name: qemu-guest-agent
-        enabled: true
-        state: started
   roles:
+    - guest_agent
     - role: tls
       vars:
         lab_tls_pair: apps
     - upgrades
-    - firewall
+    - role: firewall
+      vars:
+        lab_firewall_address: 192.168.130.20
+        lab_firewall_rules: lab-guest.nft
+        lab_firewall_users: [cloudflared]
     - k3s
     - compose
-    - backup
     - tunnel

@@ -2,8 +2,6 @@
 ansible_user: "{{ lookup('env', 'USER') }}"
 ansible_ssh_private_key_file: "{{ lookup('env', 'HOME') }}/.ssh/id_ed25519"
 lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
-lab_r2_bucket: lab-backup
-lab_r2_prefix: lab
 # k3s apps that CI may deploy. Each name gets namespaces <app> and <app>-staging,
 # Pod Security baseline, a NetworkPolicy, ServiceAccounts ci-staging and ci-prod,
 # pull secret gitea, repository lab/<app> when missing, and repository secrets
@@ -11,13 +9,65 @@ lab_r2_prefix: lab
 lab_k3s_apps:
   - parsing-platform
   - app-skeleton
+# Memory that the Pods of each app namespace may request together. Every
+# namespace of lab_k3s_apps has a line. Staging is its requests of 2026-12-15
+# plus 30 percent; prod starts with the same number.
+lab_k3s_quota:
+  parsing-platform: 3000Mi
+  parsing-platform-staging: 3000Mi
+  app-skeleton: 5000Mi
+  app-skeleton-staging: 5000Mi
 lab_cnpg_chart_version: 0.29.1
 # Values from the ansible-vault file group_vars/all/vault.yml.
 lab_tunnel_token: "{{ vault_tunnel_token }}"
-lab_r2_account_id: "{{ vault_r2_account_id }}"
-lab_r2_access_key_id: "{{ vault_r2_access_key_id }}"
-lab_r2_secret_access_key: "{{ vault_r2_secret_access_key }}"
+# apt version of cloudflared on apps-vm. A new release is taken by changing it.
+lab_cloudflared_version: 2026.12.0
 
-# A Cloudflare account ID is 32 hex digits. Anything else is a placeholder: the
-# backup role then installs nothing and stops an old timer, and verify skips R2.
-lab_r2_configured: "{{ lab_r2_account_id is match('^[0-9a-f]{32}$') }}"
+# Egress proxy of ci-vm: Squid on infra-vm (spec/network-security.md, Egress proxy).
+lab_proxy_url: http://192.168.130.10:3128
+lab_no_proxy: localhost,127.0.0.1,.lab.local,192.168.130.0/24
+# Set in the runners, their dockerd, their job containers, and BuildKit. Both
+# spellings: curl and apt read only the lower-case names.
+lab_proxy_env:
+  HTTP_PROXY: "{{ lab_proxy_url }}"
+  HTTPS_PROXY: "{{ lab_proxy_url }}"
+  NO_PROXY: "{{ lab_no_proxy }}"
+  http_proxy: "{{ lab_proxy_url }}"
+  https_proxy: "{{ lab_proxy_url }}"
+  no_proxy: "{{ lab_no_proxy }}"
+# false: every host passes, and /var/log/squid/outside.log in the Squid volume
+# names the hosts outside lab_proxy_allowlist. true: such a host is refused.
+lab_proxy_enforce: false
+# A leading dot covers the domain and its subdomains. Do not list a subdomain
+# of an entry that is already here: Squid refuses the overlap.
+lab_proxy_allowlist:
+  - .debian.org
+  - .ubuntu.com
+  - .alpinelinux.org
+  - .docker.io
+  - .docker.com
+  - .gitea.com
+  - .github.com
+  - .githubusercontent.com
+  - .ghcr.io
+  - .npmjs.org
+  - .yarnpkg.com
+  - .nodejs.org
+  - .crates.io
+  - .rust-lang.org
+  - .helm.sh
+  - .k8s.io
+# Plain-HTTP package repositories, the only cached traffic.
+lab_proxy_cache_domains:
+  - .debian.org
+  - .ubuntu.com
+  - .alpinelinux.org
+lab_proxy_cache_mb: 4096
+# The public URL of each Compose project, through the Cloudflare tunnel.
+# verify.yml asks it for a deployed project.
+lab_compose_public_urls:
+  nadom: https://housemaster.od.ua/
+  notebook: https://notebook.me1a.fyi/
+# A route that carries Middleware lab-host-only and has no backend. verify.yml
+# asks it from the host (418) and from a Pod (403).
+lab_probe_host: "lab-probe.{{ hostvars['apps-vm'].ansible_host }}.sslip.io"

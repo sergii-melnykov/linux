@@ -1,0 +1,86 @@
+---
+- name: Squid directory
+  ansible.builtin.file:
+    path: /etc/lab/squid
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Squid config
+  ansible.builtin.template:
+    src: squid.conf.j2
+    dest: /etc/lab/squid/squid.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: squid_config
+
+- name: Squid allowlist
+  ansible.builtin.template:
+    src: allowlist.txt.j2
+    dest: /etc/lab/squid/allowlist.txt
+    owner: root
+    group: root
+    mode: "0644"
+  register: squid_allowlist
+
+- name: Squid compose file
+  ansible.builtin.copy:
+    src: compose.yml
+    dest: /etc/lab/squid/compose.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+# Both files are bind-mounted and read at start. The template replaces their
+# inode, which a running container does not see: a change recreates it.
+- name: Start Squid
+  ansible.builtin.command:
+    argv: "{{ ['docker-compose', '-f', '/etc/lab/squid/compose.yml', 'up', '-d'] + (['--force-recreate'] if (squid_config is changed or squid_allowlist is changed) else []) }}"
+  register: compose_up
+  changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
+
+# Squid closes and renames its logs only when asked.
+- name: Weekly rotation of the Squid logs
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: lab-squid-rotate.service
+      content: |
+        [Unit]
+        Description=Rotate the logs of the lab egress proxy
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/bin/docker-compose -f /etc/lab/squid/compose.yml exec -T squid squid -k rotate
+    - name: lab-squid-rotate.timer
+      content: |
+        [Unit]
+        Description=Weekly rotation of the lab egress proxy logs
+
+        [Timer]
+        OnCalendar=weekly
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable the Squid log rotation
+  ansible.builtin.systemd_service:
+    name: lab-squid-rotate.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Squid answers on this guest
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 3128
+    timeout: 60

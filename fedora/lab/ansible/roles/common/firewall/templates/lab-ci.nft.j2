@@ -1,0 +1,50 @@
+#!/usr/sbin/nft -f
+# ci-vm firewall (spec/network-security.md, ci-vm). Managed by Ansible.
+# Rootless daemons send their traffic from processes of their own user
+# (slirp4netns, rootlesskit), so the output chain can match the user.
+define UPLINK = "{{ lab_uplink }}"
+define HOST = 192.168.130.1
+define INFRA = 192.168.130.10
+define APPS = 192.168.130.20
+define PRIVATE = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
+define ROOT_UID = 0
+define CHECK_UID = {{ ci_uid['check'] }}
+define RELEASE_UID = {{ ci_uid['release'] }}
+# Squid on infra-vm, the egress proxy.
+define PROXY_PORT = 3128
+define BUILDKIT_PORT = {{ ci_buildkit_port }}
+
+table inet lab_ci
+delete table inet lab_ci
+table inet lab_ci {
+  chain input {
+    type filter hook input priority filter - 5; policy accept;
+    iifname "lo" accept
+    iifname $UPLINK ct state established,related accept
+    iifname $UPLINK meta l4proto { icmp, ipv6-icmp } accept
+    iifname $UPLINK udp dport 68 accept
+    iifname $UPLINK tcp dport 22 ip saddr $HOST accept
+    iifname $UPLINK drop
+  }
+
+  chain output {
+    type filter hook output priority filter - 5; policy accept;
+    # BuildKit answers only the release runner's jobs and root (the play's check).
+    oifname "lo" tcp dport $BUILDKIT_PORT meta skuid != { $ROOT_UID, $RELEASE_UID } reject
+    oifname "lo" accept
+    ct state established,related accept
+
+    oifname $UPLINK ip daddr $HOST meta l4proto { tcp, udp } th dport 53 accept
+    oifname $UPLINK ip daddr $HOST udp dport 67 accept
+    oifname $UPLINK ip daddr $INFRA tcp dport { 443, $PROXY_PORT } accept
+    # Only the release runner deploys: k3s API and the Compose deploy over SSH.
+    oifname $UPLINK ip daddr $APPS tcp dport { 22, 6443 } meta skuid $RELEASE_UID accept
+    oifname $UPLINK ip daddr $PRIVATE drop
+    oifname $UPLINK meta nfproto ipv6 drop
+    # The runners, their dockerd, and their job containers reach the internet
+    # only through the proxy. Root keeps a direct path (apt, the play). User
+    # buildkit keeps it until the bake files pass the proxy to RUN steps
+    # (spec/gaps.md).
+    oifname $UPLINK meta skuid { $CHECK_UID, $RELEASE_UID } drop
+  }
+}

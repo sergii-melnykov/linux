@@ -52,7 +52,7 @@ table inet lab_guard {
     type filter hook forward priority filter - 5; policy accept;
     iifname "${BRIDGE}" ct state established,related accept
     iifname "${BRIDGE}" ip daddr ${LAB_NET} accept
-    iifname "${BRIDGE}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } drop
+    iifname "${BRIDGE}" ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } drop
     iifname "${BRIDGE}" meta nfproto ipv6 drop
   }
 }

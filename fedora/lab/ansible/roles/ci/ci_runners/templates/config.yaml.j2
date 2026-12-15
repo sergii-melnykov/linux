@@ -6,6 +6,11 @@ runner:
   file: {{ ci_home_root }}/{{ runner.user }}/runner/.runner
   capacity: {{ runner.capacity }}
   timeout: 3h
+  # Every job container: the egress proxy.
+  envs:
+{% for name, value in lab_proxy_env.items() %}
+    {{ name }}: "{{ value }}"
+{% endfor %}
   labels:
     - "{{ runner.label }}:docker://{{ ci_job_image }}"
 

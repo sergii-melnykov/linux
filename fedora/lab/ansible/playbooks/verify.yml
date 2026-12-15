@@ -47,6 +47,36 @@
       register: https_check
       failed_when: false
 
+    - name: Firewall table lab_guard is loaded
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, --terse, list, table, inet, lab_guard]
+      become: true
+      register: nft_table
+      changed_when: false
+      failed_when: false
+
+    # The control of the Pod probe in the apps-vm play: the host is the one
+    # address that Middleware lab-host-only lets through. The route answers 418.
+    - name: Probe route answers the host
+      ansible.builtin.command:
+        argv:
+          - curl
+          - --silent
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --max-time
+          - "10"
+          - --cacert
+          - "{{ lab_tls_dir }}/rootCA.pem"
+          - --resolve
+          - "{{ lab_probe_host }}:443:{{ hostvars['apps-vm'].ansible_host }}"
+          - "https://{{ lab_probe_host }}/"
+      register: probe_from_host
+      changed_when: false
+      failed_when: false
+
     - name: Read melnykov after the run
       ansible.builtin.command:
         argv:
@@ -78,6 +108,12 @@
           {%-     set _ = out.append('HTTPS ' ~ r.item ~ ' returned ' ~ (r.status | default('none')) ~ ': ' ~ (r.msg | default(''))) -%}
           {%-   endif -%}
           {%- endfor -%}
+          {%- if nft_table.rc != 0 -%}
+          {%-   set _ = out.append('nftables table lab_guard is not loaded: ' ~ nft_table.stderr) -%}
+          {%- endif -%}
+          {%- if probe_from_host.stdout != '418' -%}
+          {%-   set _ = out.append('probe route ' ~ lab_probe_host ~ ' answered the host with ' ~ (probe_from_host.stdout or probe_from_host.stderr) ~ ', want 418') -%}
+          {%- endif -%}
           {%- if melnykov_after_raw.rc != 0 -%}
           {%-   set _ = out.append('could not read domain melnykov: ' ~ melnykov_after_raw.stderr) -%}
           {%- elif lab_melnykov_before is defined and lab_melnykov_before.defined
@@ -90,7 +126,25 @@
       ansible.builtin.assert:
         that: host_failures | length == 0
         fail_msg: "{{ host_failures }}"
-        success_msg: names, HTTPS, and melnykov ok
+        success_msg: names, HTTPS, firewall, probe route, and melnykov ok
+
+- name: infra-vm view of the lab
+  hosts: infra
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Firewall table lab_infra is loaded
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, --terse, list, table, inet, lab_infra]
+      register: nft_table
+      changed_when: false
+      failed_when: false
+
+    - name: infra-vm checks pass
+      ansible.builtin.assert:
+        that: nft_table.rc == 0
+        fail_msg: "nftables table lab_infra is not loaded: {{ nft_table.stderr }}"
+        success_msg: firewall ok
 
 - name: apps-vm view of the lab
   hosts: apps
@@ -153,74 +207,8 @@
       changed_when: false
       failed_when: false
 
-    - name: Recent backup in R2
-      ansible.builtin.command:
-        argv:
-          - rclone
-          - lsf
-          - --config
-          - /etc/lab/backup/rclone.conf
-          - --files-only
-          - -R
-          - --max-age
-          - 2d
-          - "r2:{{ lab_r2_bucket }}/{{ lab_r2_prefix }}/apps"
-      register: backup_recent
-      changed_when: false
-      failed_when: false
-      when:
-        - deployed_projects | length > 0
-        - lab_r2_configured | bool
-
-    - name: R2 is a placeholder, the backup check is skipped
-      ansible.builtin.debug:
-        msg: "lab_r2_account_id is a placeholder: no backups, verify does not check R2."
-      when: not (lab_r2_configured | bool)
-
-    - name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
-      ansible.builtin.command:
-        argv:
-          - python3
-          - -c
-          - |
-            import socket, sys
-            host = sys.argv[1]
-            for port in (53, 80, 443):
-                try:
-                    socket.create_connection((host, port), timeout=3).close()
-                except OSError:
-                    continue
-                print(f"{host}:{port} answered")
-                sys.exit(1)
-          - "{{ lab_home_gateway }}"
-      register: lan_closed
-      changed_when: false
-      failed_when: false
-      when: lab_home_gateway | length > 0
-
-    - name: Host is closed beyond DNS and DHCP (SSH)
-      ansible.builtin.command:
-        argv:
-          - python3
-          - -c
-          - |
-            import socket, sys
-            try:
-                socket.create_connection(("192.168.130.1", 22), timeout=3).close()
-            except OSError:
-                sys.exit(0)
-            print("192.168.130.1:22 answered")
-            sys.exit(1)
-      register: host_closed
-      changed_when: false
-      failed_when: false
-
-    - name: DNS through the host still works
-      ansible.builtin.command:
-        argv: [getent, ahostsv4, deb.debian.org]
-      register: dns_works
-      changed_when: false
-      failed_when: false
+    - name: Isolation from the home LAN and the host
+      ansible.builtin.include_tasks: tasks/isolation.yml
 
     - name: npm and cargo refuse apps-vm
       ansible.builtin.command:
@@ -241,6 +229,89 @@
       loop: [npm.lab.local, cargo.lab.local]
       register: registry_refused
       changed_when: false
+      failed_when: false
+
+    - name: Firewall table lab_guest is loaded
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, --terse, list, table, inet, lab_guest]
+      register: nft_table
+      changed_when: false
+      failed_when: false
+
+    # A Pod's view without a test Pod: the probe runs in the network namespace
+    # of CoreDNS, so its packets leave a Pod address through cni0.
+    - name: Find a Pod network namespace (CoreDNS)
+      ansible.builtin.command:
+        argv: [pgrep, --oldest, --exact, coredns]
+      register: pod_pid
+      changed_when: false
+      failed_when: false
+
+    - name: Ingresses of the cluster
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, get, ingress, --all-namespaces, -o, json]
+      register: ingresses_raw
+      changed_when: false
+      failed_when: false
+
+    # The probe route always carries the Middleware. An Ingress of a chart is
+    # probed too once it names lab-host-only.
+    - name: Hosts that carry the host-only Middleware
+      ansible.builtin.set_fact:
+        host_only_hosts: >-
+          {%- set out = [lab_probe_host] -%}
+          {%- if ingresses_raw.rc == 0 -%}
+          {%-   for ing in (ingresses_raw.stdout | from_json)['items'] -%}
+          {%-     set mw = (ing.metadata.annotations | default({}))['traefik.ingress.kubernetes.io/router.middlewares'] | default('') -%}
+          {%-     if 'lab-host-only' in mw -%}
+          {%-       for rule in ing.spec.rules | default([]) if rule.host is defined -%}
+          {%-         set _ = out.append(rule.host) -%}
+          {%-       endfor -%}
+          {%-     endif -%}
+          {%-   endfor -%}
+          {%- endif -%}
+          {{ out | to_json }}
+
+    - name: From a Pod, port 22 of the guest is closed and host-only hosts answer 403
+      ansible.builtin.command:
+        argv: "{{ ['nsenter', '--target', pod_pid.stdout_lines[0], '--net', 'python3', '-c', pod_probe, ansible_host] + (host_only_hosts | from_json) }}"
+      vars:
+        pod_probe: |
+          import socket, ssl, sys
+          node, hosts = sys.argv[1], sys.argv[2:]
+          bad = []
+          try:
+              socket.create_connection((node, 22), timeout=3).close()
+              bad.append(f"{node}:22 answered a Pod")
+          except OSError:
+              pass
+          ctx = ssl.create_default_context(cafile="/etc/lab/tls/rootCA.pem")
+          for host in hosts:
+              try:
+                  with socket.create_connection((node, 443), timeout=5) as raw:
+                      with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                          tls.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+                          status = tls.recv(64).split(b" ")[1].decode()
+              except (OSError, IndexError) as err:
+                  status = f"no answer ({err})"
+              if status != "403":
+                  bad.append(f"{host} answered a Pod with {status}, want 403")
+          print("; ".join(bad))
+          sys.exit(1 if bad else 0)
+      register: pod_view
+      changed_when: false
+      failed_when: false
+      when: pod_pid.rc == 0
+
+    - name: Public URLs of the deployed Compose projects
+      delegate_to: localhost
+      become: false
+      ansible.builtin.uri:
+        url: "{{ lab_compose_public_urls[item] }}"
+        timeout: 20
+        status_code: 200
+      loop: "{{ deployed_projects }}"
+      register: public_check
       failed_when: false
 
     - name: CI ServiceAccounts of each app
@@ -316,13 +387,6 @@
           {%-     set _ = out.append(s.item ~ ' not running: ' ~ (missing | join(', ') or s.stderr or r.stderr)) -%}
           {%-   endif -%}
           {%- endfor -%}
-          {%- if backup_recent is not skipped -%}
-          {%-   if backup_recent.rc != 0 -%}
-          {%-     set _ = out.append('rclone lsf failed: ' ~ backup_recent.stderr) -%}
-          {%-   elif backup_recent.stdout | trim | length == 0 -%}
-          {%-     set _ = out.append('no backup object under lab/apps younger than two days') -%}
-          {%-   endif -%}
-          {%- endif -%}
           {%- if lan_closed is skipped -%}
           {%-   set _ = out.append('no home LAN gateway in host facts') -%}
           {%- elif lan_closed.rc != 0 -%}
@@ -334,6 +398,22 @@
           {%- if dns_works.rc != 0 -%}
           {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
           {%- endif -%}
+          {%- if nft_table.rc != 0 -%}
+          {%-   set _ = out.append('nftables table lab_guest is not loaded: ' ~ nft_table.stderr) -%}
+          {%- endif -%}
+          {%- if ingresses_raw.rc != 0 -%}
+          {%-   set _ = out.append('kubectl get ingress failed: ' ~ ingresses_raw.stderr) -%}
+          {%- endif -%}
+          {%- if pod_view is skipped -%}
+          {%-   set _ = out.append('no CoreDNS process to borrow a Pod network namespace from') -%}
+          {%- elif pod_view.rc != 0 -%}
+          {%-   set _ = out.append('Pod view: ' ~ (pod_view.stdout or pod_view.stderr)) -%}
+          {%- endif -%}
+          {%- for r in public_check.results -%}
+          {%-   if r.status | default(-1) != 200 -%}
+          {%-     set _ = out.append('public URL ' ~ lab_compose_public_urls[r.item] ~ ' returned ' ~ (r.status | default('none')) ~ ': ' ~ (r.msg | default(''))) -%}
+          {%-   endif -%}
+          {%- endfor -%}
           {%- for r in registry_refused.results -%}
           {%-   if r.stdout != '403' -%}
           {%-     set _ = out.append(r.item ~ ' answered apps-vm with ' ~ (r.stdout or r.stderr)) -%}
@@ -345,7 +425,7 @@
       ansible.builtin.assert:
         that: apps_failures | length == 0
         fail_msg: "{{ apps_failures }}"
-        success_msg: node, Compose, backup, CI accounts, and isolation ok
+        success_msg: node, Compose, CI accounts, firewall, Pod view, public URLs, and isolation ok
 
 - name: ci-vm view of the lab
   hosts: ci
@@ -355,50 +435,106 @@
     lab_home_gateway: "{{ hostvars['localhost'].ansible_facts.default_ipv4.gateway | default('') }}"
     lab_ci_runner_names: [ci-vm-check, ci-vm-release]
   tasks:
-    - name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
-      ansible.builtin.command:
-        argv:
-          - python3
-          - -c
-          - |
-            import socket, sys
-            host = sys.argv[1]
-            for port in (53, 80, 443):
-                try:
-                    socket.create_connection((host, port), timeout=3).close()
-                except OSError:
-                    continue
-                print(f"{host}:{port} answered")
-                sys.exit(1)
-          - "{{ lab_home_gateway }}"
-      register: lan_closed
-      changed_when: false
-      failed_when: false
-      when: lab_home_gateway | length > 0
+    - name: Isolation from the home LAN and the host
+      ansible.builtin.include_tasks: tasks/isolation.yml
 
-    - name: Host is closed beyond DNS and DHCP (SSH)
+    - name: Firewall table lab_ci is loaded
       ansible.builtin.command:
-        argv:
-          - python3
-          - -c
-          - |
-            import socket, sys
-            try:
-                socket.create_connection(("192.168.130.1", 22), timeout=3).close()
-            except OSError:
-                sys.exit(0)
-            print("192.168.130.1:22 answered")
-            sys.exit(1)
-      register: host_closed
+        argv: [/usr/sbin/nft, --terse, list, table, inet, lab_ci]
+      register: nft_table
       changed_when: false
       failed_when: false
 
-    - name: DNS through the host still works
+    # User check runs the jobs of runner ci-vm-check. The proxy answer is the
+    # control of the direct probe: the internet is there, the direct way is not.
+    - name: Direct connection of user check to the internet
       ansible.builtin.command:
-        argv: [getent, ahostsv4, deb.debian.org]
-      register: dns_works
+        argv:
+          - /usr/sbin/runuser
+          - --user
+          - check
+          - --
+          - curl
+          - --silent
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --max-time
+          - "8"
+          - --noproxy
+          - "*"
+          - https://deb.debian.org/
+      register: proxy_direct
       changed_when: false
       failed_when: false
+
+    - name: Allowed host through the proxy
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - --user
+          - check
+          - --
+          - curl
+          - --silent
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --max-time
+          - "30"
+          - --proxy
+          - "{{ lab_proxy_url }}"
+          - https://deb.debian.org/
+      register: proxy_allowed
+      changed_when: false
+      failed_when: false
+
+    - name: Lab address through the proxy
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - --user
+          - check
+          - --
+          - curl
+          - --silent
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --max-time
+          - "15"
+          - --proxy
+          - "{{ lab_proxy_url }}"
+          - "http://{{ hostvars['infra-vm'].ansible_host }}/"
+      register: proxy_private
+      changed_when: false
+      failed_when: false
+
+    - name: Host outside the allowlist through the proxy
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - --user
+          - check
+          - --
+          - curl
+          - --silent
+          - --output
+          - /dev/null
+          - --write-out
+          - "%{http_code}"
+          - --max-time
+          - "15"
+          - --proxy
+          - "{{ lab_proxy_url }}"
+          - http://example.com/
+      register: proxy_outside
+      changed_when: false
+      failed_when: false
+      when: lab_proxy_enforce | bool
 
     - name: Read the Gitea admin env
       delegate_to: infra-vm
@@ -442,6 +578,21 @@
           {%- if dns_works.rc != 0 -%}
           {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
           {%- endif -%}
+          {%- if nft_table.rc != 0 -%}
+          {%-   set _ = out.append('nftables table lab_ci is not loaded: ' ~ nft_table.stderr) -%}
+          {%- endif -%}
+          {%- if proxy_direct.rc == 0 -%}
+          {%-   set _ = out.append('user check reaches the internet without the proxy: ' ~ proxy_direct.stdout) -%}
+          {%- endif -%}
+          {%- if proxy_allowed.stdout != '200' -%}
+          {%-   set _ = out.append('proxy answered an allowed host with ' ~ (proxy_allowed.stdout or proxy_allowed.stderr) ~ ', want 200') -%}
+          {%- endif -%}
+          {%- if proxy_private.stdout != '403' -%}
+          {%-   set _ = out.append('proxy answered a lab address with ' ~ (proxy_private.stdout or proxy_private.stderr) ~ ', want 403') -%}
+          {%- endif -%}
+          {%- if proxy_outside is not skipped and proxy_outside.stdout != '403' -%}
+          {%-   set _ = out.append('proxy answered a host outside the allowlist with ' ~ (proxy_outside.stdout or proxy_outside.stderr) ~ ', want 403') -%}
+          {%- endif -%}
           {%- if gitea_admin_env.content is not defined -%}
           {%-   set _ = out.append('could not read /etc/lab/gitea-admin.env on infra-vm') -%}
           {%- elif org_runners.status | default(-1) != 200 -%}
@@ -462,4 +613,4 @@
       ansible.builtin.assert:
         that: ci_failures | length == 0
         fail_msg: "{{ ci_failures }}"
-        success_msg: isolation and runners ok
+        success_msg: isolation, firewall, proxy, and runners ok

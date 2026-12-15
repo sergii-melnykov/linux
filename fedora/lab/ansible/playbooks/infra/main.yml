@@ -2,84 +2,18 @@
 - name: Configure infra-vm
   hosts: infra
   become: true
-  pre_tasks:
-    - name: Install the QEMU guest agent
-      ansible.builtin.apt:
-        name: qemu-guest-agent
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
-
-    - name: Start the QEMU guest agent
-      ansible.builtin.systemd:
-        name: qemu-guest-agent
-        enabled: true
-        state: started
   roles:
+    - guest_agent
     - tls
     - upgrades
+    - role: firewall
+      vars:
+        lab_firewall_address: 192.168.130.10
+        lab_firewall_rules: lab-infra.nft
     - gitea
     - caddy
+    - squid
     - verdaccio
     - kellnr
     - zot
     - hostaccess
-  post_tasks:
-    # No runner on infra-vm (phase 21): the runners live on ci-vm. Remove the old
-    # privileged Docker-in-Docker runner, its volumes, and its files. hostaccess
-    # removed it from Gitea.
-    - name: Old runner compose file
-      ansible.builtin.stat:
-        path: /etc/lab/runner/compose.yml
-      register: old_runner
-
-    - name: Stop the old runner and drop its volumes
-      ansible.builtin.command:
-        argv:
-          - docker-compose
-          - -f
-          - /etc/lab/runner/compose.yml
-          - down
-          - --volumes
-          - --remove-orphans
-      when: old_runner.stat.exists
-      changed_when: true
-
-    - name: Remove the old runner files
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /etc/lab/runner
-        - /etc/lab/runner.env
-
-    # infra-vm is not backed up (spec/backup.md). Remove what older runs installed,
-    # including the R2 key.
-    - name: Stop the old backup timer
-      ansible.builtin.systemd:
-        name: lab-backup.timer
-        state: stopped
-        enabled: false
-      failed_when: false
-
-    - name: Remove the old backup files
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - /etc/systemd/system/lab-backup.timer
-        - /etc/systemd/system/lab-backup.service
-        - /usr/local/sbin/lab-backup
-        - /etc/lab/backup
-        - /var/lib/lab/backup
-      register: old_backup
-
-    - name: Reload systemd after removing the old backup units
-      ansible.builtin.systemd:
-        daemon_reload: true
-      when: old_backup is changed
-
-    - name: Remove awscli
-      ansible.builtin.apt:
-        name: awscli
-        state: absent

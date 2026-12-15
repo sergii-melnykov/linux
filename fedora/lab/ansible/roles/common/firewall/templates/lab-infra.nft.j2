@@ -1,0 +1,41 @@
+#!/usr/sbin/nft -f
+# infra-vm firewall (spec/network-security.md, infra-vm). Managed by Ansible.
+# Only this table is replaced: Docker keeps its own tables. A drop in any hook is
+# final, so Docker's accepts cannot reopen what is closed here.
+define UPLINK = "{{ lab_uplink }}"
+define HOST = 192.168.130.1
+define APPS = 192.168.130.20
+define CI = 192.168.130.30
+# Caddy.
+define HTTPS_PORT = 443
+# Squid, the egress proxy of ci-vm.
+define PROXY_PORT = 3128
+
+table inet lab_infra
+delete table inet lab_infra
+table inet lab_infra {
+  # Traffic to infra-vm itself from the lab network.
+  chain input {
+    type filter hook input priority filter - 5; policy accept;
+    iifname $UPLINK ct state established,related accept
+    iifname $UPLINK meta l4proto { icmp, ipv6-icmp } accept
+    iifname $UPLINK udp dport 68 accept
+    iifname $UPLINK tcp dport 22 ip saddr $HOST accept
+    # A published port reaches this chain only through docker-proxy; the usual
+    # path is DNAT and the forward chain below. Both carry the same limits.
+    iifname $UPLINK tcp dport $HTTPS_PORT ip saddr { $HOST, $APPS, $CI } accept
+    iifname $UPLINK tcp dport $PROXY_PORT ip saddr $CI accept
+    iifname $UPLINK drop
+  }
+
+  # Published Compose ports are DNAT and arrive here.
+  chain forward {
+    type filter hook forward priority filter - 5; policy accept;
+    ct state established,related accept
+
+    # nft 1.0.6 (Debian 12) needs the l4proto to type ct original proto-dst.
+    iifname $UPLINK ct status dnat meta l4proto tcp ct original proto-dst $HTTPS_PORT ip saddr { $HOST, $APPS, $CI } accept
+    iifname $UPLINK ct status dnat meta l4proto tcp ct original proto-dst $PROXY_PORT ip saddr $CI accept
+    iifname $UPLINK drop
+  }
+}

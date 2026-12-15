@@ -1,14 +1,24 @@
 [Unit]
 Description=Cloudflare Tunnel client
-After=network-online.target
+After=network-online.target lab-firewall.service
 Wants=network-online.target
+# The egress rule of user cloudflared is in the lab firewall table.
+Requires=lab-firewall.service
 
 [Service]
+User=cloudflared
+Group=cloudflared
 TimeoutStartSec=15
 Type=notify
 ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/lab/tunnel/token
 Restart=on-failure
 RestartSec=5s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
 
 [Install]
 WantedBy=multi-user.target

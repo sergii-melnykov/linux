@@ -1,10 +1,21 @@
+# Every service: no-new-privileges, a memory limit, and a pids limit
+# (spec/ci-deploy.md, Compose apps). The limits are several times the idle use.
+# Zot images carry a full version tag, so a pull does not move the version.
 services:
   next:
     image: git.lab.local/lab/notebook-next:${APP_TAG}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
     restart: always
 
   api:
     image: git.lab.local/lab/notebook-api:${APP_TAG}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
     restart: always
     depends_on:
       - postgres
@@ -15,7 +26,11 @@ services:
       POSTGRES_PORT: "5432"
 
   postgres:
-    image: zot.lab.local/docker/library/postgres:16
+    image: zot.lab.local/docker/library/postgres:16.16
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 300
     restart: always
     env_file:
       - /etc/lab/notebook.env
@@ -23,7 +38,11 @@ services:
       - notebook-postgres:/var/lib/postgresql/data
 
   nginx:
-    image: zot.lab.local/docker/library/nginx:1.27
+    image: zot.lab.local/docker/library/nginx:1.27.5
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
     restart: always
     volumes:
       - /etc/lab/notebook/nginx.conf:/etc/nginx/nginx.conf:ro

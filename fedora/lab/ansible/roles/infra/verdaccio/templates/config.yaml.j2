@@ -10,16 +10,25 @@ uplinks:
   npmjs:
     url: https://registry.npmjs.org/
 
+# The first rule that matches a name is used.
 packages:
-  "@*/*":
+  # The lab scope: no uplink, so a package of the same name on npmjs is never
+  # merged in. The only names anyone can publish.
+  "{{ lab_npm_scope }}/*":
     access: $all
     publish: {{ verdaccio_publishers | join(' ') }}
     unpublish: {{ verdaccio_publishers | join(' ') }}
+  # Every other name is a read-only proxy of npmjs. No user has the name or
+  # group lab-nobody, so nobody publishes here.
+  "@*/*":
+    access: $all
+    publish: lab-nobody
+    unpublish: lab-nobody
     proxy: npmjs
   "**":
     access: $all
-    publish: {{ verdaccio_publishers | join(' ') }}
-    unpublish: {{ verdaccio_publishers | join(' ') }}
+    publish: lab-nobody
+    unpublish: lab-nobody
     proxy: npmjs
 
 middlewares:

@@ -1,0 +1,39 @@
+lab_gitea_org: lab
+# Private: Gitea Packages serves images only to a login (the pull secrets, the
+# Docker login on apps-vm, the runner users on ci-vm).
+lab_gitea_org_visibility: private
+# In each repository of lab_protected_repos: no force push, no deletion. A rule is
+# kept for a branch that does not exist yet (staging in the Compose repositories).
+lab_protected_branches:
+  - main
+  - staging
+# Gitea Packages cleanup for organization lab: keep the newest 20 versions of each
+# package, delete older versions past 30 days.
+lab_package_keep_count: 20
+lab_package_remove_days: 30
+lab_admin_user: admin
+lab_ci_user: ci
+lab_npm_scope: "@me1a"
+verdaccio_publishers:
+  - admin
+  - ci
+zot_users:
+  - admin
+  # Read only. Docker 20.10 on apps-vm needs a login: Zot answers its /v2/ ping with 401.
+  - pull
+lab_pull_user: pull
+lab_org_secrets:
+  - REGISTRY_TOKEN
+  - NPM_TOKEN
+  - NPM_LAB_TOKEN
+  - CARGO_TOKEN
+# Compose apps deployed over SSH: repository to Compose project. Each repository
+# holds DEPLOY_SSH_KEY, the key of its own project, and DEPLOY_KNOWN_HOSTS. A key
+# runs only /usr/local/sbin/lab-compose-deploy <project>.
+lab_compose_repo_project:
+  master-nadom: nadom
+  notebook: notebook
+lab_compose_repos: "{{ lab_compose_repo_project.keys() | list }}"
+# Source of the job image of every workflow (spec/ci-deploy.md).
+lab_tools_repo: ci-tools
+lab_protected_repos: "{{ lab_k3s_apps + lab_compose_repos + [lab_tools_repo] }}"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gitea organization and repository state for CI: visibility, repositories, branch
-protection, Actions secrets, runners.
+protection, Actions secrets.
 
 Input: JSON in LAB_SECRETS_SPEC.
 
@@ -10,9 +10,7 @@ Input: JSON in LAB_SECRETS_SPEC.
       "create_repos": ["app", ...],             # created empty and private when missing
       "protect_branches": {"repo": ["main", ...], ...},  # no force push, no deletion
       "org_secrets": {"NAME": SOURCE, ...},
-      "remove_org_secrets": ["NAME", ...],
-      "repo_secrets": {"repo": {"NAME": SOURCE, ...}, ...},
-      "remove_runners": ["runner name", ...]    # organization runners
+      "repo_secrets": {"repo": {"NAME": SOURCE, ...}, ...}
     }
 
 A SOURCE is {"value": "..."}, {"file": "/path"}, or {"env": ["/path/file.env", "KEY"]}.
@@ -59,19 +57,10 @@ def main():
 
     base = f"/api/v1/orgs/{org}/actions/secrets"
     changed |= apply_secrets(gitea, base, f"org/{org}", spec.get("org_secrets", {}), prints)
-    present = secret_names(gitea.call("GET", base))
-    for name in spec.get("remove_org_secrets", []):
-        if name in present:
-            gitea.call("DELETE", f"{base}/{name}")
-            changed = True
-        prints.pop(f"org/{org}/{name}", None)
 
     for repo, secrets in spec.get("repo_secrets", {}).items():
         base = f"/api/v1/repos/{org}/{repo}/actions/secrets"
         changed |= apply_secrets(gitea, base, f"repo/{org}/{repo}", secrets, prints)
-
-    for name in spec.get("remove_runners", []):
-        changed |= remove_runner(gitea, org, name)
 
     write_fingerprints(prints)
     print("changed" if changed else "unchanged")
@@ -131,17 +120,6 @@ def ensure_protection(gitea, org, repo, branch):
         return False
     gitea.call("PATCH", f"{base}/{urllib.parse.quote(branch, safe='')}", PROTECTION)
     return True
-
-
-def remove_runner(gitea, org, name):
-    listed = gitea.call("GET", f"/api/v1/orgs/{org}/actions/runners")
-    runners = listed.get("runners", []) if isinstance(listed, dict) else listed
-    changed = False
-    for runner in runners:
-        if runner.get("name") == name:
-            gitea.call("DELETE", f"/api/v1/orgs/{org}/actions/runners/{runner['id']}")
-            changed = True
-    return changed
 
 
 def resolve(source):

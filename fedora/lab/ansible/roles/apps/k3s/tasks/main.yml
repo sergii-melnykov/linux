@@ -29,63 +29,57 @@
     group: root
     mode: "0644"
 
-- name: Install k3s
-  ansible.builtin.shell:
-    cmd: set -o pipefail; curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=v1.37.3+k3s1 sh -
-  args:
-    executable: /bin/bash
-    creates: /usr/local/bin/k3s
+- name: Kubelet drop-in directory
+  ansible.builtin.file:
+    path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
 
-- name: Restart k3s after registries.yaml change
+- name: Kubelet image GC limits
+  ansible.builtin.copy:
+    src: kubelet-image-gc.conf
+    dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/99-lab-image-gc.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: kubelet_gc_file
+
+# The installer runs as root, so it is checked before it runs. It checks the
+# k3s binary itself against the sha256sum file of the release.
+- name: k3s installer with a pinned SHA-256
+  ansible.builtin.get_url:
+    url: "{{ k3s_installer_url }}"
+    dest: /usr/local/sbin/k3s-install.sh
+    checksum: "sha256:{{ k3s_installer_sha256 }}"
+    owner: root
+    group: root
+    mode: "0700"
+  when: not k3s_binary.stat.exists
+
+- name: Install k3s
+  ansible.builtin.command:
+    argv: [/bin/sh, /usr/local/sbin/k3s-install.sh]
+    creates: /usr/local/bin/k3s
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+
+- name: Restart k3s after a registries.yaml or kubelet drop-in change
   ansible.builtin.command:
     argv:
       - systemctl
       - restart
       - k3s
-  when: registries_file.changed and k3s_binary.stat.exists
+  when: (registries_file.changed or kubelet_gc_file.changed) and k3s_binary.stat.exists
 
-- name: API certificate SANs
-  ansible.builtin.command:
-    argv:
-      - openssl
-      - x509
-      - -in
-      - /var/lib/rancher/k3s/server/tls/serving-kube-apiserver.crt
-      - -noout
-      - -ext
-      - subjectAltName
-  register: api_san
-  changed_when: false
-
-- name: Stop k3s before certificate rotate
-  ansible.builtin.command:
-    argv:
-      - systemctl
-      - stop
-      - k3s
-  when: "'192.168.130.20' not in (api_san.stdout | default(''))"
-
-- name: Rotate k3s certificates
-  ansible.builtin.command:
-    argv:
-      - /usr/local/bin/k3s
-      - certificate
-      - rotate
-  when: "'192.168.130.20' not in (api_san.stdout | default(''))"
-
-- name: Start k3s after certificate rotate
-  ansible.builtin.command:
-    argv:
-      - systemctl
-      - start
-      - k3s
-  when: "'192.168.130.20' not in (api_san.stdout | default(''))"
-
+# The only lab names apps-vm needs: it pulls images and reads nothing from
+# npm or cargo. Role compose uses the same block.
 - name: Lab registry names
   ansible.builtin.blockinfile:
     path: /etc/hosts
     marker: "# {mark} lab.local"
-    block: "192.168.130.10 git.lab.local npm.lab.local cargo.lab.local zot.lab.local"
+    block: "192.168.130.10 git.lab.local zot.lab.local"
 
 - name: Zot pull smoke manifest
   ansible.builtin.copy:
@@ -230,6 +224,22 @@
     mode: "0600"
   no_log: true
 
+# The Traefik chart of k3s installs its CRDs in a Job after the first start.
+- name: Wait for the Traefik Middleware CRD
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - wait
+      - --for=condition=Established
+      - crd/middlewares.traefik.io
+      - --timeout=10s
+  register: traefik_crd
+  changed_when: false
+  until: traefik_crd.rc == 0
+  retries: 30
+  delay: 10
+
 - name: Apply CI access
   ansible.builtin.command:
     argv:
@@ -241,29 +251,6 @@
   register: ci_access_apply
   changed_when: ci_access_apply.stdout is search('created|configured')
   no_log: true
-
-# Phase 21: one ServiceAccount lab-ci served every namespace. Remove it and its bindings.
-- name: Remove the old lab-ci bindings
-  ansible.builtin.command:
-    argv:
-      - /usr/local/bin/k3s
-      - kubectl
-      - --namespace
-      - "{{ item.0 ~ item.1 }}"
-      - delete
-      - rolebinding
-      - lab-ci-admin
-      - lab-ci-cnpg
-      - --ignore-not-found
-  loop: "{{ lab_k3s_apps | product(['', '-staging']) | list }}"
-  register: old_bindings
-  changed_when: old_bindings.stdout is search('deleted')
-
-- name: Remove the old lab-ci namespace
-  ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, delete, namespace, lab-ci, --ignore-not-found]
-  register: old_ci_ns
-  changed_when: old_ci_ns.stdout is search('deleted')
 
 - name: CI ServiceAccounts of each app
   ansible.builtin.set_fact:

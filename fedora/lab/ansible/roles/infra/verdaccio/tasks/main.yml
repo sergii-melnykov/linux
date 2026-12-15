@@ -14,6 +14,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: verdaccio_config
 
 - name: Verdaccio compose file
   ansible.builtin.copy:
@@ -23,14 +24,11 @@
     group: root
     mode: "0644"
 
+# config.yaml is a bind-mounted file, read once at start. The template replaces
+# its inode, which a running container does not see: a changed config recreates it.
 - name: Start Verdaccio
   ansible.builtin.command:
-    argv:
-      - docker-compose
-      - -f
-      - /etc/lab/verdaccio/compose.yml
-      - up
-      - -d
+    argv: "{{ ['docker-compose', '-f', '/etc/lab/verdaccio/compose.yml', 'up', '-d'] + (['--force-recreate'] if verdaccio_config is changed else []) }}"
   register: compose_up
   changed_when: (compose_up.stdout ~ compose_up.stderr) is search('(Starting|Started|Creating|Created|Recreating|Recreated|Removing)')
 
@@ -62,63 +60,3 @@
     owner: root
     group: root
     mode: "0600"
-
-- name: Read publisher env
-  ansible.builtin.slurp:
-    src: /etc/lab/verdaccio-publish.env
-  register: publish_env_file
-  no_log: true
-
-- name: Publish lab-smoke when missing
-  delegate_to: localhost
-  become: false
-  ansible.builtin.command:
-    argv:
-      - python3
-      - -c
-      - |
-        import json, os, pathlib, shutil, subprocess, tempfile
-        vals = dict(
-            line.split("=", 1)
-            for line in os.environ["LAB_PUBLISH_ENV"].splitlines()
-            if "=" in line
-        )
-        token = vals["VERDACCIO_TOKEN_admin"]
-        env = os.environ.copy()
-        view = subprocess.run(
-            "npm view lab-smoke@1.0.0 version --registry https://npm.lab.local",
-            shell=True,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        if view.returncode == 0 and view.stdout.strip() == "1.0.0":
-            print("present")
-            raise SystemExit(0)
-        tmpdir = tempfile.mkdtemp(prefix="lab-smoke-")
-        try:
-            pathlib.Path(tmpdir, "package.json").write_text(
-                json.dumps({"name": "lab-smoke", "version": "1.0.0"})
-            )
-            pathlib.Path(tmpdir, "index.js").write_text("module.exports = {}\n")
-            npmrc = pathlib.Path(tmpdir, ".npmrc")
-            npmrc.write_text(
-                "registry=https://npm.lab.local\n//npm.lab.local/:_authToken=" + token + "\n"
-            )
-            env["npm_config_userconfig"] = str(npmrc)
-            # npm publish --registry https://npm.lab.local
-            subprocess.check_call(
-                "npm publish --registry https://npm.lab.local",
-                shell=True,
-                cwd=tmpdir,
-                env=env,
-            )
-        finally:
-            shutil.rmtree(tmpdir)
-        print("published")
-  environment:
-    NODE_EXTRA_CA_CERTS: "{{ lab_tls_dir }}/rootCA.pem"
-    LAB_PUBLISH_ENV: "{{ publish_env_file.content | b64decode }}"
-  register: lab_smoke_publish
-  changed_when: "'published' in (lab_smoke_publish.stdout | default(''))"
-  no_log: true

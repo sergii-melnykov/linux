@@ -15,6 +15,27 @@
     group: root
     mode: "0644"
 
+# The Debian cloud image has gpgv (apt) but no gpg.
+- name: gpg for the key fingerprint check
+  ansible.builtin.apt:
+    name: gnupg
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Read the Cloudflare apt key fingerprint
+  ansible.builtin.command:
+    argv: [gpg, --show-keys, --with-colons, /usr/share/keyrings/cloudflare-main.gpg]
+  register: tunnel_key
+  changed_when: false
+
+- name: Refuse a Cloudflare apt key with an unknown fingerprint
+  ansible.builtin.assert:
+    that:
+      - tunnel_key_fingerprint in tunnel_key.stdout
+    fail_msg: "/usr/share/keyrings/cloudflare-main.gpg is not the key {{ tunnel_key_fingerprint }}"
+    quiet: true
+
 - name: cloudflared apt source
   ansible.builtin.copy:
     dest: /etc/apt/sources.list.d/cloudflared.list
@@ -25,9 +46,25 @@
 
 - name: Install cloudflared
   ansible.builtin.apt:
-    name: cloudflared
+    name: "cloudflared={{ lab_cloudflared_version }}"
     state: present
     update_cache: true
+    cache_valid_time: 3600
+    allow_downgrade: true
+
+- name: Hold the pinned cloudflared
+  ansible.builtin.dpkg_selections:
+    name: cloudflared
+    selection: hold
+
+# The firewall role creates the user before it loads the rules that name it.
+- name: cloudflared user
+  ansible.builtin.user:
+    name: cloudflared
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
 
 - name: Tunnel token directory
   ansible.builtin.file:
@@ -41,8 +78,8 @@
   ansible.builtin.copy:
     content: "{{ lab_tunnel_token | trim }}\n"
     dest: /etc/lab/tunnel/token
-    owner: root
-    group: root
+    owner: cloudflared
+    group: cloudflared
     mode: "0600"
   no_log: true
   notify: Restart cloudflared

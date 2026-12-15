@@ -1,0 +1,5 @@
+// Managed by Ansible. A security upgrade that needs a reboot (kernel, libc) gets
+// one at 04:30 guest time (UTC), not at an unknown later date.
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:30";

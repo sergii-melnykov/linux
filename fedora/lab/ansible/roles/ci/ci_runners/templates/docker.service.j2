@@ -7,6 +7,10 @@ Documentation=https://docs.docker.com/engine/security/rootless/
 
 [Service]
 Environment=PATH=/usr/bin:/sbin:/usr/sbin:/bin
+# Image pulls go through the egress proxy; the firewall drops a direct one.
+{% for name, value in lab_proxy_env.items() %}
+Environment={{ name }}={{ value }}
+{% endfor %}
 ExecStart=/usr/bin/dockerd-rootless.sh
 ExecReload=/bin/kill -s HUP $MAINPID
 TimeoutSec=0

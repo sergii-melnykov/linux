@@ -9,3 +9,8 @@ spec:
       default:
         defaultCertificate:
           secretName: lab-sslip-tls
+    # Traefik sees the address of the client, not of the node: Middleware
+    # lab-host-only matches on it (spec/network-security.md, k3s).
+    service:
+      spec:
+        externalTrafficPolicy: Local

@@ -20,14 +20,10 @@
     group: root
     mode: "0755"
 
-- name: Remove the old organization secret script
-  ansible.builtin.file:
-    path: /etc/lab/hostaccess/ensure-org-secrets.py
-    state: absent
-
-# The private half stays on this guest and in the DEPLOY_SSH_KEY repository secret
-# of each Compose app. On apps-vm the key runs one forced command.
-- name: Deploy SSH key pair for CI
+# One pair per Compose project. The private half stays on this guest and in the
+# DEPLOY_SSH_KEY repository secret of that project's repository. On apps-vm the
+# key runs one forced command that names the project.
+- name: Deploy SSH key pair of each Compose project
   ansible.builtin.command:
     argv:
       - ssh-keygen
@@ -37,14 +33,25 @@
       - -N
       - ""
       - -C
-      - deploy@apps-vm
+      - "deploy-{{ item }}@apps-vm"
       - -f
-      - /etc/lab/hostaccess/deploy
-    creates: /etc/lab/hostaccess/deploy
+      - "/etc/lab/hostaccess/deploy-{{ item }}"
+    creates: "/etc/lab/hostaccess/deploy-{{ item }}"
+  loop: "{{ lab_compose_repo_project.values() | list }}"
+
+# The pair that both projects shared before. The apps play drops its public half
+# from authorized_keys in the same run.
+- name: Remove the shared deploy key pair
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/lab/hostaccess/deploy
+    - /etc/lab/hostaccess/deploy.pub
 
 # Fingerprint rule: a secret is written only when it is missing or its source
 # changed (spec/registries-auth.md). The k3s kubeconfig secrets come from the apps play.
-- name: Organization visibility, repositories, branch protection, secrets, and the old runner
+- name: Organization visibility, repositories, branch protection, and secrets
   ansible.builtin.command:
     argv:
       - python3
@@ -57,15 +64,19 @@
       NPM_TOKEN: { env: [/etc/lab/verdaccio-publish.env, VERDACCIO_TOKEN_ci] }
       NPM_LAB_TOKEN: { env: [/etc/lab/verdaccio-publish.env, VERDACCIO_TOKEN_ci] }
       CARGO_TOKEN: { env: [/etc/lab/kellnr-ci.env, KELLNR_CI_TOKEN] }
+    lab_deploy_key_secrets: >-
+      {%- set out = {} -%}
+      {%- for repo, project in lab_compose_repo_project.items() -%}
+      {%- set _ = out.update({repo: {'DEPLOY_SSH_KEY': {'file': '/etc/lab/hostaccess/deploy-' ~ project}}}) -%}
+      {%- endfor -%}
+      {{ out | to_json }}
     lab_secrets_spec:
       org: "{{ lab_gitea_org }}"
       org_visibility: "{{ lab_gitea_org_visibility }}"
-      create_repos: "{{ lab_k3s_apps + lab_compose_repos }}"
-      protect_branches: "{{ dict(lab_k3s_apps | product([lab_protected_branches])) }}"
+      create_repos: "{{ lab_protected_repos }}"
+      protect_branches: "{{ dict(lab_protected_repos | product([lab_protected_branches])) }}"
       org_secrets: "{{ dict(lab_org_secrets | zip(lab_org_secrets | map('extract', lab_secret_sources))) }}"
-      remove_org_secrets: [DEPLOY_SSH_KEY]
-      repo_secrets: "{{ dict(lab_compose_repos | product([{'DEPLOY_SSH_KEY': {'file': '/etc/lab/hostaccess/deploy'}}])) }}"
-      remove_runners: [infra-vm]
+      repo_secrets: "{{ lab_deploy_key_secrets | from_json }}"
   register: lab_secrets
   changed_when: "'changed' in (lab_secrets.stdout_lines | default([]))"
   no_log: true
@@ -114,23 +125,4 @@
     LAB_ZOT_ENV: "{{ zot_admin_env.content | b64decode }}"
   register: host_files
   changed_when: "'changed' in (host_files.stdout_lines | default([]))"
-  no_log: true
-
-- name: Sync host client tokens from this guest
-  delegate_to: localhost
-  become: false
-  ansible.builtin.command:
-    argv:
-      - python3
-      - "{{ role_path }}/files/sync-host-tokens.py"
-  environment:
-    LAB_ADMIN_USER: "{{ lab_admin_user }}"
-    LAB_NPM_SCOPE: "{{ lab_npm_scope }}"
-    LAB_CA: "{{ lab_tls_dir }}/rootCA.pem"
-    LAB_GITEA_ADMIN_ENV: "{{ gitea_admin_env.content | b64decode }}"
-    LAB_VERDACCIO_ENV: "{{ verdaccio_publish_env.content | b64decode }}"
-    LAB_KELLNR_ENV: "{{ kellnr_admin_env.content | b64decode }}"
-    LAB_ZOT_ENV: "{{ zot_admin_env.content | b64decode }}"
-  register: host_sync
-  changed_when: "'changed' in (host_sync.stdout_lines | default([]))"
   no_log: true

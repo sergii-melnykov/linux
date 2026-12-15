@@ -19,7 +19,6 @@ Call Context7 before writing non-trivial configuration. Do not trust training-da
 | Kellnr | Kellnr | resolve at implementation time | sparse index, crates.io proxy, publish |
 | Zot | Zot | `/project-zot/zot` | pull-through mirror, config |
 | k3s | K3s | `/k3s-io/docs` | registries.yaml, Traefik, NetworkPolicy controller |
-| rclone to R2 | Rclone, Cloudflare R2 | `/rclone/rclone` plus a Cloudflare R2 resolve | S3 provider Cloudflare, bucket-scoped token |
 | Docker Compose | Docker Compose | resolve at implementation time | volumes, healthcheck |
 | libvirt on the Fedora host | community.libvirt 2.4.0 | docs.ansible.com (Context7 has no collection index) | virt_net modify, virt define, virt get_xml |
 | Host and guest firewall | firewalld, nftables, ansible.posix | resolve at implementation time | firewalld policy, nftables forward chain |

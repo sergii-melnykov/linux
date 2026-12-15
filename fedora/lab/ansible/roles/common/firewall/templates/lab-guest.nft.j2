@@ -1,0 +1,77 @@
+#!/usr/sbin/nft -f
+# apps-vm firewall (spec/network-security.md, apps-vm firewall). Managed by Ansible.
+# Only this table is replaced: k3s, kube-router, and Docker keep their own tables.
+# A drop in any hook is final, so their accepts cannot reopen what is closed here.
+define UPLINK = "{{ lab_uplink }}"
+define HOST = 192.168.130.1
+define INFRA = 192.168.130.10
+define CI = 192.168.130.30
+define PRIVATE = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
+# k3s defaults: Pod CIDR and Service CIDR.
+define K3S = { 10.42.0.0/16, 10.43.0.0/16 }
+# Origins a tunnel route may name: Traefik and the two Compose apps, on loopback.
+define TUNNEL_ORIGINS = { 80, 9001, 9002 }
+
+table inet lab_guest
+delete table inet lab_guest
+table inet lab_guest {
+  # Traffic to apps-vm itself from the lab network.
+  chain input {
+    type filter hook input priority filter - 5; policy accept;
+    iifname $UPLINK ct state established,related accept
+    iifname $UPLINK meta l4proto { icmp, ipv6-icmp } accept
+    iifname $UPLINK udp dport 68 accept
+    iifname $UPLINK tcp dport 22 ip saddr { $HOST, $CI } accept
+    iifname $UPLINK tcp dport 6443 ip saddr { $HOST, $CI } accept
+    iifname $UPLINK tcp dport { 80, 443 } ip saddr $HOST accept
+    iifname $UPLINK drop
+
+    # Compose containers (docker0 and the br-* project networks) open no port of
+    # the guest itself: not 22, 6443, 10250, nor a published port by its host address.
+    iifname { "docker0", "br-*" } ct state established,related accept
+    iifname { "docker0", "br-*" } drop
+
+    # Pods keep the API (6443) and the kubelet (10250, metrics-server). They get
+    # no SSH to the guest, by its lab address or by the cni0 address.
+    iifname "cni0" tcp dport 22 drop
+  }
+
+  # Published ports (Traefik through ServiceLB, Compose 9001/9002) are DNAT and
+  # arrive here, as does all Pod and container traffic.
+  chain forward {
+    type filter hook forward priority filter - 5; policy accept;
+    ct state established,related accept
+
+    # Inbound from the lab network: only the host, only Traefik.
+    # nft 1.0.6 (Debian 12) needs the l4proto to type ct original proto-dst.
+    iifname $UPLINK ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } ip saddr $HOST accept
+    iifname $UPLINK drop
+
+    # Compose containers reach no Pod and no Service. Traefik (cni0) still reaches
+    # the published Compose ports: that traffic enters from cni0, not from a bridge.
+    iifname { "docker0", "br-*" } ip daddr $K3S drop
+
+    # Outbound from Pods and containers.
+    oifname $UPLINK ip daddr $INFRA tcp dport 443 accept
+    oifname $UPLINK ip daddr $HOST meta l4proto { tcp, udp } th dport 53 accept
+    oifname $UPLINK ip daddr $PRIVATE drop
+    oifname $UPLINK meta nfproto ipv6 drop
+  }
+
+  # Outbound of user cloudflared: the three loopback origins, DNS, and the
+  # internet. A route added in the Cloudflare dashboard cannot publish Gitea, a
+  # registry, the k3s API, or any other private address.
+  chain output {
+    type filter hook output priority filter - 5; policy accept;
+    meta skuid != "cloudflared" accept
+    ct state established,related accept
+    oifname "lo" tcp dport $TUNNEL_ORIGINS accept
+    # 127.0.0.1:80 is a hostPort of ServiceLB: nat output rewrites it to a Pod
+    # address before this hook, so the rule reads the original destination.
+    ct status dnat ct original ip daddr 127.0.0.1 meta l4proto tcp ct original proto-dst $TUNNEL_ORIGINS accept
+    ip daddr $HOST meta l4proto { tcp, udp } th dport 53 accept
+    oifname "lo" drop
+    ip daddr $PRIVATE drop
+    meta nfproto ipv6 drop
+  }
+}

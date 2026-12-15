@@ -28,12 +28,6 @@
     create_home: true
     password_lock: true
 
-# Older deploy workflows logged deploy in to Gitea with the ci token.
-- name: Remove the Docker login of deploy
-  ansible.builtin.file:
-    path: /home/deploy/.docker
-    state: absent
-
 - name: Compose deploy command
   ansible.builtin.copy:
     src: lab-compose-deploy
@@ -53,20 +47,54 @@
     mode: "0440"
     validate: visudo -cf %s
 
-- name: Deploy public key from infra-vm
+- name: Deploy public keys from infra-vm
   delegate_to: infra-vm
   become: true
   ansible.builtin.slurp:
-    src: /etc/lab/hostaccess/deploy.pub
-  register: deploy_pub
+    src: "/etc/lab/hostaccess/deploy-{{ item }}.pub"
+  loop: "{{ lab_compose_repo_project.values() | list }}"
+  register: deploy_pubs
 
-- name: Deploy SSH key with its forced command
-  ansible.builtin.authorized_key:
-    user: deploy
-    state: present
-    exclusive: true
-    key: "{{ deploy_pub.content | b64decode }}"
-    key_options: restrict,command="/usr/local/sbin/lab-compose-deploy"
+- name: SSH directory of deploy
+  ansible.builtin.file:
+    path: /home/deploy/.ssh
+    state: directory
+    owner: deploy
+    group: deploy
+    mode: "0700"
+
+# The whole file: one line per project, and no other key. The forced command
+# names the project, so a key deploys its own project only.
+- name: Deploy SSH keys, each with the forced command of its project
+  ansible.builtin.copy:
+    content: |
+      {% for result in deploy_pubs.results %}
+      restrict,command="/usr/local/sbin/lab-compose-deploy {{ result.item }}" {{ result.content | b64decode | trim }}
+      {% endfor %}
+    dest: /home/deploy/.ssh/authorized_keys
+    owner: deploy
+    group: deploy
+    mode: "0600"
+
+# Repository secret DEPLOY_KNOWN_HOSTS of each Compose repository, under the
+# fingerprint rule: a rebuilt apps-vm writes a new one, a repeated run writes nothing.
+- name: SSH host key of apps-vm
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: apps_host_key
+
+- name: Host key secret in the Compose repositories
+  delegate_to: infra-vm
+  ansible.builtin.command:
+    argv:
+      - python3
+      - /etc/lab/hostaccess/lab-secrets.py
+  environment:
+    LAB_SECRETS_SPEC: "{{ {'org': lab_gitea_org, 'repo_secrets': dict(lab_compose_repos | product([{'DEPLOY_KNOWN_HOSTS': {'value': lab_known_hosts_line}}]))} | to_json }}"
+  vars:
+    lab_known_hosts_line: "{{ ansible_host }} {{ (apps_host_key.content | b64decode).split()[:2] | join(' ') }}"
+  register: known_hosts_secret
+  changed_when: "'changed' in (known_hosts_secret.stdout_lines | default([]))"
 
 - name: Compose directories
   ansible.builtin.file:
@@ -82,39 +110,14 @@
     - /etc/docker/certs.d/git.lab.local
     - /etc/docker/certs.d/zot.lab.local
 
-- name: Nadom env file state
-  ansible.builtin.stat:
-    path: /etc/lab/nadom.env
+# Two files: the PHP containers never hold the MariaDB root password. A guest
+# with the old single file is split once; no password is rotated.
+- name: Nadom env files
+  ansible.builtin.script:
+    cmd: nadom-env.py
+    executable: python3
   register: nadom_env
-
-- name: Generate nadom env file
-  when: not nadom_env.stat.exists
-  ansible.builtin.command:
-    argv:
-      - python3
-      - -c
-      - |
-        import pathlib, secrets
-        path = pathlib.Path("/etc/lab/nadom.env")
-        db = secrets.token_hex(24)
-        root = secrets.token_hex(24)
-        lines = [
-            "APP_TAG=pending",
-            "SITE_URL=https://housemaster.od.ua/",
-            "SITE_URL_ALIASES=https://nadom.lab.local/",
-            "OLD_SITE_URL=https://housemaster.od.ua/",
-            "DB_DATABASE=opencart",
-            "DB_USERNAME=opencart",
-            f"DB_PASSWORD={db}",
-            f"DB_ROOT_PASSWORD={root}",
-            "DB_PREFIX=m_",
-            "MYSQL_DATABASE=opencart",
-            "MYSQL_USER=opencart",
-            f"MYSQL_PASSWORD={db}",
-            f"MYSQL_ROOT_PASSWORD={root}",
-            "",
-        ]
-        path.write_text("\n".join(lines))
+  changed_when: "'changed' in nadom_env.stdout"
   no_log: true
 
 - name: Notebook env file state
@@ -151,6 +154,7 @@
     mode: "0600"
   loop:
     - /etc/lab/nadom.env
+    - /etc/lab/nadom-db.env
     - /etc/lab/notebook.env
 
 - name: Nadom compose file
@@ -211,45 +215,23 @@
     mode: "0644"
   register: notebook_nginx_conf
 
-# The notebook backup sidecar is gone (notebook is removed in 2027-01); its R2
-# credentials file must not stay on the guest.
-- name: No notebook backup env
-  ansible.builtin.file:
-    path: /etc/lab/notebook-backup.env
-    state: absent
-
-- name: Registry name on the guest
+# Role k3s writes the one /etc/hosts block of this guest. This removes the
+# second block that this role wrote before.
+- name: Remove the second registry block from /etc/hosts
   ansible.builtin.blockinfile:
     path: /etc/hosts
     marker: "# {mark} lab-registry"
-    block: "192.168.130.10 git.lab.local zot.lab.local"
+    state: absent
 
-- name: Docker Hub mirror
-  ansible.builtin.copy:
-    src: daemon.json
-    dest: /etc/docker/daemon.json
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Reload Docker
-
-- name: Registry CA for the guest docker daemon
+- name: Lab CA for the guest docker daemon
   ansible.builtin.copy:
     src: /etc/lab/tls/rootCA.pem
-    dest: /etc/docker/certs.d/git.lab.local/ca.crt
+    dest: "/etc/docker/certs.d/{{ item }}/ca.crt"
     remote_src: true
     owner: root
     group: root
     mode: "0644"
-
-- name: Zot CA for the guest docker daemon
-  ansible.builtin.copy:
-    src: /etc/lab/tls/rootCA.pem
-    dest: /etc/docker/certs.d/zot.lab.local/ca.crt
-    remote_src: true
-    owner: root
-    group: root
-    mode: "0644"
+  loop: [git.lab.local, zot.lab.local]
   notify: Reload Docker
 
 - name: Compose namespace

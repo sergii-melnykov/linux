@@ -1,5 +1,5 @@
 ---
-# SIGHUP: registry-mirrors is reloadable, so running containers keep running.
+# SIGHUP: the daemon reads its config again, and running containers keep running.
 - name: Reload Docker
   ansible.builtin.systemd:
     name: docker

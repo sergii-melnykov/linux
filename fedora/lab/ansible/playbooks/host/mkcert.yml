@@ -4,7 +4,6 @@
   connection: local
   gather_facts: false
   vars:
-    lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
     lab_tls_issue:
       - cert: cert.pem
         key: key.pem
@@ -12,9 +11,9 @@
       - cert: apps-cert.pem
         key: apps-key.pem
         names: [nadom.lab.local, notebook.lab.local]
-    lab_sslip_cert: "{{ lab_tls_dir }}/sslip-cert.pem"
-    lab_sslip_key: "{{ lab_tls_dir }}/sslip-key.pem"
-    lab_sslip_name: "*.192.168.130.20.sslip.io"
+      - cert: sslip-cert.pem
+        key: sslip-key.pem
+        names: ["*.192.168.130.20.sslip.io"]
   tasks:
     - name: TLS directory
       ansible.builtin.file:
@@ -22,9 +21,8 @@
         state: directory
         mode: "0700"
 
-    # A pair is issued again when its names differ from the list in any way. The lab
-    # pair once also held nadom and notebook, and its key was on apps-vm.
-    - name: Read the names of the lab and apps certificates
+    # A pair is issued again when its names differ from the list in any way.
+    - name: Read the names of each certificate
       ansible.builtin.command:
         argv: [openssl, x509, -in, "{{ lab_tls_dir }}/{{ item.cert }}", -noout, -ext, subjectAltName]
       loop: "{{ lab_tls_issue }}"
@@ -34,7 +32,7 @@
       changed_when: false
       failed_when: false
 
-    - name: Issue the lab and apps certificates
+    - name: Issue the certificates
       ansible.builtin.command:
         argv: "{{ ['mkcert', '-cert-file', lab_tls_dir ~ '/' ~ item.item.cert, '-key-file', lab_tls_dir ~ '/' ~ item.item.key] + item.item.names }}"
       become: false
@@ -45,34 +43,6 @@
         item.rc != 0
         or (item.stdout | regex_findall('DNS:([^,\\s]+)') | sort) != (item.item.names | sort)
 
-    - name: Read sslip certificate SANs
-      ansible.builtin.command:
-        argv:
-          - openssl
-          - x509
-          - -in
-          - "{{ lab_sslip_cert }}"
-          - -noout
-          - -ext
-          - subjectAltName
-      register: sslip_sans
-      changed_when: false
-      failed_when: false
-
-    - name: Issue sslip certificate
-      ansible.builtin.command:
-        argv:
-          - mkcert
-          - -cert-file
-          - "{{ lab_sslip_cert }}"
-          - -key-file
-          - "{{ lab_sslip_key }}"
-          - "{{ lab_sslip_name }}"
-      become: false
-      when: >-
-        sslip_sans.rc != 0
-        or 'DNS:*.192.168.130.20.sslip.io' not in (sslip_sans.stdout | default(''))
-
     - name: Private key modes
       ansible.builtin.file:
         path: "{{ lab_tls_dir }}/{{ item.key }}"
@@ -80,11 +50,6 @@
       loop: "{{ lab_tls_issue }}"
       loop_control:
         label: "{{ item.key }}"
-
-    - name: sslip private key mode
-      ansible.builtin.file:
-        path: "{{ lab_sslip_key }}"
-        mode: "0600"
 
     - name: Locate mkcert CAROOT
       ansible.builtin.command:

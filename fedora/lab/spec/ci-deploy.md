@@ -4,7 +4,8 @@ Part of [../SPEC.md](../SPEC.md).
 
 ## Runtimes on apps-vm
 
-- k3s is the runtime for new workloads, with stock Traefik and not hostkit ingress-nginx. The cluster is greenfield: host k3s state is not restored.
+- k3s is the runtime for new workloads, with stock Traefik and not hostkit ingress-nginx. The cluster is greenfield: host k3s state is not restored. The play downloads the k3s install script with a pinned SHA-256 and then runs it; nothing is piped from the network into a shell.
+- Kubelet image GC starts at 60% of the guest disk and frees down to 50%. An image no Pod has used for a week is removed. The limits are a kubelet drop-in, `99-lab-image-gc.conf`.
 - Docker Compose exists only for `nadom` (PHP) and `notebook`. Their data is in named volumes on the guest disk.
 - Minikube on the host is not a substitute for apps-vm k3s, and the reverse.
 
@@ -23,23 +24,27 @@ Two Gitea Act Runners on ci-vm, registered to organization `lab` by the ci play.
 - Caches of `lab-check` jobs (yarn, cargo) are Docker volumes of user `check`. They never reach BuildKit, so a feature branch cannot poison a release image through them.
 - Jobs run in `git.lab.local/lab/ci-tools:<version>@sha256:<digest>`, built from repository `lab/ci-tools`. Workflows name the image by digest, not by tag alone: `REGISTRY_TOKEN` can write packages of `lab`, so a tag could be pushed over. The runner pulls it with the read-only `pull` login in the Docker config of its user; job containers do not see that login. It brings node, yarn, rust, helm, kubectl, yq, buildx, gitleaks, and cargo-deny at pinned versions with checked downloads. Actions are pinned by commit sha.
 - No runner holds a kubeconfig. A deploy job reads one from a repository secret.
+- The runners, their dockerd, their job containers, and BuildKit reach the internet only through the proxy on infra-vm, see [network-security.md](network-security.md#egress-proxy).
 - A `lab-release` job runs no dependency code: no `yarn install`, `cargo build`, or package script in the job container. Such a job holds `REGISTRY_TOKEN` and the BuildKit client key, and a package script could leave a process behind that reads them. Code generation and installs that an image needs run inside BuildKit, as a stage or a bake target that the image targets read as a named context.
 
 ## Compose apps
 
 - Images: `git.lab.local/lab/nadom-php`, `nadom-nginx`, `notebook-next`, `notebook-api`. A floating `latest` is never deployed.
 - The code of master-nadom is baked into `nadom-php` and `nadom-nginx`. Volumes hold `image/`, `system/storage/`, `export/`, and the MariaDB data. notebook rebuilds only `next` and `api`.
-- Guest directories: `/etc/lab/nadom`, `/etc/lab/notebook`. Ansible creates the env file only when it does not exist. Passwords are not in git.
+- Guest directories: `/etc/lab/nadom`, `/etc/lab/notebook`. Ansible creates an env file only when it does not exist. Passwords are not in git.
+- nadom has two env files: `/etc/lab/nadom.env` for `php` and `cron` (site URLs, `APP_TAG`, the database name, user, and password) and `/etc/lab/nadom-db.env` for `db` (the same three and the root password). The PHP containers never hold the root password. On a guest that still has the single file, the play moves the root password lines to the new file once and rotates nothing.
+- Every service of both projects sets `security_opt: no-new-privileges:true`, `mem_limit`, and `pids_limit`.
+- The database is MariaDB 10.11. With `MARIADB_AUTO_UPGRADE` the container upgrades its system tables after a version change and keeps a copy of the old ones in the data volume. Images that come through Zot (`mariadb`, `postgres`, `nginx`) are named with a full version tag (`16.16`, `1.27.5`), so a pull does not move the version. There are no image digests in the Compose files.
 - The apps play starts a Compose project only when its images with the `APP_TAG` sha exist in Gitea Packages. On a new lab the registry is empty, so the project stays down until the first `workflow_dispatch` builds the images and the play runs again. The play does not build images and does not load an image archive from the host.
 - `SITE_URL` of the shop on the guest is `https://housemaster.od.ua/`, with `https://nadom.lab.local/` in `SITE_URL_ALIASES`.
 - `my.cnf`, `99-fix-urls.sh`, and the notebook `nginx.conf` are files in `roles/apps/compose/files`. The play reads nothing from `~/projects/master-nadom` or `~/projects/notebook`, with one exception: a MariaDB dump in `~/projects/master-nadom/docker/db-init` is loaded when that file exists.
-- The notebook project has no backup sidecar and no Adminer. [backup.md](backup.md) is the only backup. Postgres of notebook starts empty. Moving live data is in [backup.md](backup.md).
+- The notebook project has no backup sidecar and no Adminer. Nothing backs these apps up: see the accepted risk in [../SPEC.md](../SPEC.md#accepted-risks). Postgres of notebook starts empty.
 
 Build and deploy are `.gitea/workflows/deploy.yml` through `workflow_dispatch`, on runner `lab-release`:
 
 - Input `deploy` defaults to false: the run builds the images of the repository's `docker-bake.hcl` on the lab BuildKit, pushes `git.lab.local/lab/<image>:<git sha>`, and does not SSH.
-- With `deploy` true, the run does SSH `deploy@192.168.130.20` with the project name and the sha. `DEPLOY_SSH_KEY` is used only then.
-- User `deploy` is not in group `docker` and has no shell access. Its `authorized_keys` line is `restrict` with a forced command, `/usr/local/sbin/lab-compose-deploy`, a root-owned script run through one `sudoers` line. The script accepts project `nadom` or `notebook` and a 40-character hex sha, sets `APP_TAG`, and runs `docker-compose pull` and `up -d`. Nothing else can be asked over that key.
+- With `deploy` true, the run does SSH `deploy@192.168.130.20` with the sha. `DEPLOY_SSH_KEY` is used only then. The host key comes from repository secret `DEPLOY_KNOWN_HOSTS`, with `StrictHostKeyChecking=yes`.
+- User `deploy` is not in group `docker` and has no shell access. It has one `authorized_keys` line per project, each `restrict` with a forced command that names the project, `/usr/local/sbin/lab-compose-deploy nadom` or `... notebook`. The script is root-owned and runs through one `sudoers` line. It takes the project from that argument and a 40-character hex sha from the client, sets `APP_TAG`, and runs `docker-compose pull` and `up -d`. A key deploys its own project only, and nothing else can be asked over it.
 - A push to `main` does not start the workflow.
 - Registry login user is `ci`, with organization secret `REGISTRY_TOKEN`.
 - The sha is the `APP_TAG` line in the guest env.
@@ -58,6 +63,7 @@ For new workloads only. One chart in the application repository, two releases on
 
 - Admin, docs, sandbox, and dbgate have only the sslip host. Customer mail and Stripe stay on the public URL.
 - The chart's Ingress `tls.hosts` lists only the sslip names and omits `secretName`, so Traefik serves the default certificate.
+- An Ingress that has only sslip hosts carries Middleware `lab-host-only`, see [network-security.md](network-security.md#k3s).
 
 Three workflows in the application repository:
 
@@ -73,7 +79,7 @@ Values: `values.yaml`, then `values-<env>.yaml`, then the secret overlay from re
 
 Enabling an app is one line in `lab_k3s_apps` (`ansible/group_vars/all`) and a run of the apps play. The repository is `lab/<app>`. The play creates, once:
 
-- both namespaces with Pod Security `baseline`, and the NetworkPolicy;
+- both namespaces with Pod Security `baseline`, the NetworkPolicy, Middleware `lab-host-only`, the memory ResourceQuota, and its LimitRange;
 - ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, each bound to the stock `admin` ClusterRole plus `lab-ci-cnpg` in its own namespace only;
 - repository `lab/<app>` when it is missing, and repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD` with those tokens, under the fingerprint rule in [registries-auth.md](registries-auth.md);
 - pull secret `gitea` in both namespaces, from the token of Gitea user `pull`.
@@ -87,4 +93,4 @@ There is no per-app Ansible role and no Cloudflare API call from CI. The next ap
 - The apps play installs the CloudNativePG operator once in `cnpg-system`, as a k3s `HelmChart` manifest (`/var/lib/rancher/k3s/server/manifests/cnpg-operator.yaml`, release `cnpg`, chart version `lab_cnpg_chart_version`). Charts and workflows do not install it. No Barman, no cert-manager.
 - The chart creates one `Cluster` with `instances: 1` per namespace. Staging and prod do not share data. Several logical databases inside one Cluster are the chart's choice.
 - Postgres role passwords are not in git. The chart creates those Secrets once. A later deploy does not rotate them.
-- These volumes are not backed up. See [backup.md](backup.md).
+- These volumes are not backed up.

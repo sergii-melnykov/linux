@@ -51,8 +51,3 @@
       - --config
       - /etc/caddy/Caddyfile
       - --force
-
-- name: Publish lab-smoke image when missing
-  ansible.builtin.import_role:
-    name: gitea
-    tasks_from: publish.yml

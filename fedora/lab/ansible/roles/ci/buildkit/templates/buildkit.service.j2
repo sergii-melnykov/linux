@@ -9,6 +9,11 @@ Documentation=https://github.com/moby/buildkit/blob/master/docs/rootless.md
 Type=notify
 NotifyAccess=all
 Environment=PATH=/opt/buildkit/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# Base image pulls go through the egress proxy. A RUN step sees a proxy only
+# when the build passes it as build arguments.
+{% for name, value in lab_proxy_env.items() %}
+Environment={{ name }}={{ value }}
+{% endfor %}
 ExecStart=/usr/bin/rootlesskit --net=slirp4netns --port-driver=builtin --publish={{ ci_address }}:{{ ci_buildkit_port }}:{{ ci_buildkit_port }}/tcp --copy-up=/etc --disable-host-loopback /opt/buildkit/bin/buildkitd --config={{ ci_home_root }}/buildkit/.config/buildkit/buildkitd.toml
 Restart=always
 RestartSec=5

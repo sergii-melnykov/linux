@@ -1,0 +1,47 @@
+---
+# Guest view of the host and the home LAN (spec/network-security.md). Registers
+# lan_closed, host_closed, and dns_works; the calling play judges them.
+- name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import socket, sys
+        host = sys.argv[1]
+        for port in (53, 80, 443):
+            try:
+                socket.create_connection((host, port), timeout=3).close()
+            except OSError:
+                continue
+            print(f"{host}:{port} answered")
+            sys.exit(1)
+      - "{{ lab_home_gateway }}"
+  register: lan_closed
+  changed_when: false
+  failed_when: false
+  when: lab_home_gateway | length > 0
+
+- name: Host is closed beyond DNS and DHCP (SSH)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import socket, sys
+        try:
+            socket.create_connection(("192.168.130.1", 22), timeout=3).close()
+        except OSError:
+            sys.exit(0)
+        print("192.168.130.1:22 answered")
+        sys.exit(1)
+  register: host_closed
+  changed_when: false
+  failed_when: false
+
+- name: DNS through the host still works
+  ansible.builtin.command:
+    argv: [getent, ahostsv4, deb.debian.org]
+  register: dns_works
+  changed_when: false
+  failed_when: false

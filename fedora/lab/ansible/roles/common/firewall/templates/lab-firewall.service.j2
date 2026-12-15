@@ -1,0 +1,13 @@
+[Unit]
+Description=Lab firewall table on {{ inventory_hostname }}
+Wants=network-pre.target
+Before=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/lab/firewall/{{ lab_firewall_rules }}
+ExecReload=/usr/sbin/nft -f /etc/lab/firewall/{{ lab_firewall_rules }}
+
+[Install]
+WantedBy=multi-user.target

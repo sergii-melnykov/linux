@@ -1,6 +1,13 @@
+# Every service: no-new-privileges, a memory limit, and a pids limit
+# (spec/ci-deploy.md, Compose apps). The limits are several times the idle use.
+# Zot images carry a full version tag, so a pull does not move the version.
 services:
   nginx:
     image: git.lab.local/lab/nadom-nginx:${APP_TAG}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 100
     restart: unless-stopped
     ports:
       - "192.168.130.20:9002:80"
@@ -12,6 +19,10 @@ services:
 
   php:
     image: git.lab.local/lab/nadom-php:${APP_TAG}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
     restart: unless-stopped
     env_file:
       - /etc/lab/nadom.env
@@ -28,6 +39,10 @@ services:
 
   cron:
     image: git.lab.local/lab/nadom-php:${APP_TAG}
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 200
     restart: unless-stopped
     env_file:
       - /etc/lab/nadom.env
@@ -44,10 +59,27 @@ services:
         condition: service_healthy
 
   db:
-    image: zot.lab.local/docker/library/mariadb:10.6
+    image: zot.lab.local/docker/library/mariadb:10.11.20
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 500
     restart: unless-stopped
+    # A new server version needs a clean shutdown of the old one: give it time
+    # before Docker kills the container.
+    stop_grace_period: 60s
     env_file:
-      - /etc/lab/nadom.env
+      - /etc/lab/nadom-db.env
+    # 99-fix-urls.sh reads these on the first start of an empty database. The
+    # values come from /etc/lab/nadom.env, the --env-file of every compose call.
+    # MARIADB_AUTO_UPGRADE: after a version change the entrypoint saves the
+    # system database to system_mysql_backup_<old version>.sql.zst in the data
+    # volume and runs mariadb-upgrade on the system tables.
+    environment:
+      SITE_URL: ${SITE_URL}
+      OLD_SITE_URL: ${OLD_SITE_URL}
+      DB_PREFIX: ${DB_PREFIX}
+      MARIADB_AUTO_UPGRADE: "1"
     volumes:
       - nadom-db:/var/lib/mysql
       - /etc/lab/nadom/my.cnf:/etc/mysql/conf.d/opencart.cnf:ro
