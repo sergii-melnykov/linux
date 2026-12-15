@@ -8,4 +8,4 @@ Found by reading the code on 2026-12-13; rows 27–35 on 2026-12-14; rows 36–4
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 36 | app-skeleton has no `values-prod.yaml` in either chart and no `PROD_*` secrets; `checks.sh` checks `envs=(staging)` only; namespace `app-skeleton` is empty. `prod.yml` fails in `helm-deploy.sh` | `ci.yml` checks staging and prod values; `prod.yml` can deploy | 21 |
+| 36 | app-skeleton prod is configured but not deployed: `values-prod.yaml` and the `PROD_*` secrets exist (stub keys for Stripe, Together, OpenRouter, Tavily), `ci.yml` checks staging and prod values. apps-vm (11 GiB) has no room for a second app-skeleton; namespace `app-skeleton` is empty | `prod.yml` has deployed a sha, with real external keys | 21 |
