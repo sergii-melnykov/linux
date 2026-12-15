@@ -8,5 +8,4 @@ Found by reading the code on 2026-12-13; rows 27–35 on 2026-12-14; rows 36–4
 
 | # | Code today | Spec requires | Phase |
 | --- | --- | --- | --- |
-| 32 | `notebook-compose.yml` still runs the `postgres-s3-backup` sidecar, and the compose role copies its `backup.env` from `~/projects/notebook/deploy/`. Kept until R2 backups are on: the sidecar is the only backup of notebook while the vault holds a placeholder. | No sidecar, no file read from the host home besides the optional dump | 25 |
 | 36 | app-skeleton has no `values-prod.yaml` in either chart and no `PROD_*` secrets; `checks.sh` checks `envs=(staging)` only; namespace `app-skeleton` is empty. `prod.yml` fails in `helm-deploy.sh` | `ci.yml` checks staging and prod values; `prod.yml` can deploy | 21 |

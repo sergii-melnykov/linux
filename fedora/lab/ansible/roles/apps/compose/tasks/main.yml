@@ -211,13 +211,12 @@
     mode: "0644"
   register: notebook_nginx_conf
 
-- name: Notebook backup env
-  ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/projects/notebook/deploy/backup.env"
-    dest: /etc/lab/notebook-backup.env
-    owner: root
-    group: root
-    mode: "0600"
+# The notebook backup sidecar is gone (notebook is removed in 2027-01); its R2
+# credentials file must not stay on the guest.
+- name: No notebook backup env
+  ansible.builtin.file:
+    path: /etc/lab/notebook-backup.env
+    state: absent
 
 - name: Registry name on the guest
   ansible.builtin.blockinfile:

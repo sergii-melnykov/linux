@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–20 are in the tree. A `site.yml` run on the three existing guests was green on 2026-12-14; a run from nothing was not done. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phase 21 was cut over on 2026-12-14: the new workflows deployed nadom and notebook and are merged in every `lab` repository (in `staging` for `app-skeleton` and `parsing-platform`). Phase 22 is done (2026-12-14). Phase 23 is done (2026-12-14). Phase 25 is done except the notebook sidecar. Open work: gaps 32 and 36 in [spec/gaps.md](spec/gaps.md).
+Status: phases 1–20 are in the tree. A `site.yml` run on the three existing guests was green on 2026-12-14; a run from nothing was not done. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phase 21 was cut over on 2026-12-14: the new workflows deployed nadom and notebook and are merged in every `lab` repository (in `staging` for `app-skeleton` and `parsing-platform`). Phase 22 is done (2026-12-14). Phase 23 is done (2026-12-14). Phase 25 is done. Open work: gap 36 in [spec/gaps.md](spec/gaps.md).
 
 ## Problem
 
@@ -122,4 +122,4 @@ Before non-trivial config in a phase, follow [spec/context7.md](spec/context7.md
 | 22 | Gitea: protected `main` and `staging` in app repositories, package cleanup rule. | done 2026-12-14; organization `lab` made private in the same phase (gap 35) |
 | 23 | `verify.yml` checks phases 19–22. | done 2026-12-14 |
 | 24 | One live `site.yml` run of the tree as it is, on the three guests, to a green verify. Each failure becomes a gap row before it is fixed. Done before phase 21: that cutover is one-way. | done 2026-12-14 as a repeat run on existing guests; a build from nothing was not done |
-| 25 | Hardening from the 2026-12-14 audit: own certificate for apps-vm, Zot prefix per upstream, notebook sidecar and Adminer removed, Compose config files in the lab tree, containers closed off from Pods and guest ports. Zot user `pull` (read only) is the Docker login on apps-vm. | done 2026-12-14, except the notebook sidecar: it stays until R2 backups are on (gap 32) |
+| 25 | Hardening from the 2026-12-14 audit: own certificate for apps-vm, Zot prefix per upstream, notebook sidecar and Adminer removed, Compose config files in the lab tree, containers closed off from Pods and guest ports. Zot user `pull` (read only) is the Docker login on apps-vm. | done 2026-12-14; the notebook sidecar removed 2026-12-15 without an R2 replacement (notebook is removed in 2027-01) |
