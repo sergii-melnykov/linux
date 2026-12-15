@@ -8,4 +8,4 @@ Rows come from reading the code. Rows 45 to 58 were also checked on the running 
 
 | # | Code today | Spec requires |
 | --- | --- | --- |
-| 36 | app-skeleton prod is configured but not deployed: `values-prod.yaml` and the `PROD_*` secrets exist (stub keys for Stripe, Together, OpenRouter, Tavily), `ci.yml` checks staging and prod values. apps-vm (12 GiB) has no room for a second app-skeleton; namespace `app-skeleton` is empty | `prod.yml` has deployed a sha, with real external keys |
+| 59 | `lab_proxy_enforce: false`: Squid lets every host through and only logs the ones outside `lab_proxy_allowlist` to `outside.log` | `lab_proxy_enforce: true` from 2026-12-22, with the allowlist filled from a week of `outside.log`. Until then a job on ci-vm reaches the whole internet through the proxy |

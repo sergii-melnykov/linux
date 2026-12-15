@@ -11,11 +11,13 @@ lab_k3s_apps:
   - app-skeleton
 # Memory that the Pods of each app namespace may request together. Every
 # namespace of lab_k3s_apps has a line. Staging is its requests of 2026-12-15
-# plus 30 percent; prod starts with the same number.
+# plus 30 percent; prod starts with the same number. app-skeleton has no prod
+# release on this guest (SPEC.md, Out of scope): 256Mi makes a deploy there fail
+# at once instead of starving the node.
 lab_k3s_quota:
   parsing-platform: 3000Mi
   parsing-platform-staging: 3000Mi
-  app-skeleton: 5000Mi
+  app-skeleton: 256Mi
   app-skeleton-staging: 5000Mi
 lab_cnpg_chart_version: 0.29.1
 # Values from the ansible-vault file group_vars/all/vault.yml.
@@ -57,6 +59,21 @@ lab_proxy_allowlist:
   - .rust-lang.org
   - .helm.sh
   - .k8s.io
+  # Hosts with no lab mirror, each named in full.
+  # Prisma engines (yarn install, prisma generate).
+  - binaries.prisma.sh
+  # Go modules of image parse-minio; the module proxy redirects to the second host.
+  - proxy.golang.org
+  - sum.golang.org
+  - storage.googleapis.com
+  # Tarball dependency xlsx of parsing-platform.
+  - cdn.sheetjs.com
+  # Classic Helm repositories of the NATS and Qdrant charts.
+  - nats-io.github.io
+  - qdrant.github.io
+  # PHP image of master-nadom: ionCube loader and the PECL extensions.
+  - downloads.ioncube.com
+  - pecl.php.net
 # Plain-HTTP package repositories, the only cached traffic.
 lab_proxy_cache_domains:
   - .debian.org

@@ -4,6 +4,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 
 | File | Holds |
 | --- | --- |
+| [spec/overview.md](spec/overview.md) | Diagrams: topology, the single run, push to prod |
 | [spec/host.md](spec/host.md) | Git layout, tools, libvirt, names, TLS, the single run, secrets, the `melnykov` guard |
 | [spec/network-security.md](spec/network-security.md) | Threat model, host and guest firewall, k3s isolation, public tunnel |
 | [spec/registries-auth.md](spec/registries-auth.md) | Gitea, Verdaccio, Kellnr, Zot, users, tokens, host client files |
@@ -33,7 +34,7 @@ Three Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), st
 
 1. **`melnykov` is never touched.** The Ubuntu desktop guest `melnykov` is a separate libvirt domain and is out of scope. No play may define, undefine, start, stop, edit, or autostart it, or touch its disk `/var/lib/libvirt/images/melnykov.qcow2`. Plays act only on domains `infra-vm`, `apps-vm`, and `ci-vm`, network `lab`, pool `lab-images`, and directory `/var/lib/libvirt/images/lab`. They do not touch network `default` and do not restart libvirt daemons. The guard is in [spec/host.md](spec/host.md#melnykov-guard).
 2. **One run.** On a Fedora host with `ansible-core`, one command brings the lab from nothing to a green verify:
-   `ansible-playbook playbooks/site.yml -K --ask-vault-pass`. A person runs nothing else: no shell script, no file copied to a guest by hand.
+   `ansible-playbook playbooks/site.yml -K --ask-vault-pass`. Up to that point a person runs nothing else: no shell script, no file copied to a guest by hand. A green verify means the platform is up, not that the apps are deployed: the steps a person does after it are in [After the first run](#after-the-first-run).
 3. **Safe to repeat.** A second run of `site.yml` changes nothing, rotates no password or token, and stops nothing on the host.
 4. **Minikube stays.** Minikube, mise, Tilt, and `ctlptl-registry` on port 5050 are not changed. Host Docker keeps working.
 5. **The lab cannot reach the home LAN.** Guests reach the internet and each other on the ports listed in [spec/network-security.md](spec/network-security.md), and nothing else.
@@ -65,6 +66,17 @@ After the infra play, with no further step:
 After the ci play: both runners are registered to organization `lab`.
 
 verify does not assert image tags, Caddyfile contents, or SQL schema. No play publishes a test package: the write path of npm, Cargo, and Gitea Packages is first proven by a real publish.
+
+## After the first run
+
+On a lab built from nothing, Gitea holds no code and no image. `site.yml` is green at that point, with both Compose projects reported as `not deployed`. A person then does these steps, in this order. None of them is a play, and a repeated `site.yml` does not undo any of them.
+
+1. **Build the job image from the host.** Every job runs in `git.lab.local/lab/ci-tools`, the job that would build it included. Push repository `lab/ci-tools` to `git.lab.local`, build its image on the host, and push it with the host `admin` login that the infra play wrote. Later versions are built by CI.
+2. **Push the application repositories** to `git.lab.local`: `lab/master-nadom`, `lab/notebook`, and each name in `lab_k3s_apps`.
+3. **Build and start the Compose apps.** Start `deploy.yml` of `lab/master-nadom` and of `lab/notebook` through `workflow_dispatch`, with `deploy` true. The run builds the images, and the deploy command on apps-vm writes the sha to `APP_TAG` and starts the project.
+4. **Set the app secrets** `<ENV>_INFRA_VALUES` and `<ENV>_SERVICES_VALUES` of each k3s app repository in Gitea, then push to `staging`.
+5. **Configure Cloudflare** in the dashboard: the tunnel hostnames and the Access applications in [spec/network-security.md](spec/network-security.md#public-tunnel).
+6. **Run `site.yml` again.** verify now checks both Compose projects and their public URLs instead of reporting `not deployed`.
 
 ## Accepted risks
 
@@ -98,6 +110,7 @@ verify does not assert image tags, Caddyfile contents, or SQL schema. No play pu
 - Moving the lab to other hardware. Variables for the subnet, addresses, or domain.
 - Backup of any guest or app, to R2 or anywhere else.
 - A third guest for public apps.
+- A prod release of `app-skeleton`. apps-vm (12 GiB) has no room for a second copy next to staging. Namespace `app-skeleton` and ServiceAccount `ci-prod` exist because every name in `lab_k3s_apps` gets both, and its memory quota is 256Mi so that a deploy fails at once.
 - Cloudflare API calls from Ansible or from CI.
 - Sonatype Nexus. Terraform, OpenTofu, Pulumi.
 - A script a person must run. An Ansible task whose only action is a raw `virsh` command.
