@@ -12,7 +12,7 @@ A test lab for local development and for learning Ansible: three KVM guests on t
 | [spec/context7.md](spec/context7.md) | Which docs to read before writing config |
 | [spec/gaps.md](spec/gaps.md) | Where the code does not match the spec yet |
 
-Status: phases 1–20 are in the tree. A `site.yml` run on the three existing guests was green on 2026-12-14; a run from nothing was not done. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phase 21 was cut over on 2026-12-14: the new workflows deployed nadom and notebook and are merged in every `lab` repository (in `staging` for `app-skeleton` and `parsing-platform`). Phase 22 is done (2026-12-14). Phase 23 is done (2026-12-14). Phase 25 is done except the notebook sidecar. Open work: gaps 32 and 36–37 in [spec/gaps.md](spec/gaps.md).
+Status: phases 1–20 are in the tree. A `site.yml` run on the three existing guests was green on 2026-12-14; a run from nothing was not done. Phase 10 (host cutover) was done on 2026-12-13 and 2026-12-14: services removed by hand, host scripts, hostkit, and registry data deleted. Phase 21 was cut over on 2026-12-14: the new workflows deployed nadom and notebook and are merged in every `lab` repository (in `staging` for `app-skeleton` and `parsing-platform`). Phase 22 is done (2026-12-14). Phase 23 is done (2026-12-14). Phase 25 is done except the notebook sidecar. Open work: gaps 32 and 36 in [spec/gaps.md](spec/gaps.md).
 
 ## Problem
 
