@@ -10,6 +10,7 @@ define PRIVATE = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }
 define ROOT_UID = 0
 define CHECK_UID = {{ ci_uid['check'] }}
 define RELEASE_UID = {{ ci_uid['release'] }}
+define BUILDKIT_UID = {{ ci_uid['buildkit'] }}
 # Squid on infra-vm, the egress proxy.
 define PROXY_PORT = 3128
 define BUILDKIT_PORT = {{ ci_buildkit_port }}
@@ -41,10 +42,10 @@ table inet lab_ci {
     oifname $UPLINK ip daddr $APPS tcp dport { 22, 6443 } meta skuid $RELEASE_UID accept
     oifname $UPLINK ip daddr $PRIVATE drop
     oifname $UPLINK meta nfproto ipv6 drop
-    # The runners, their dockerd, and their job containers reach the internet
-    # only through the proxy. Root keeps a direct path (apt, the play). User
-    # buildkit keeps it until the bake files pass the proxy to RUN steps
-    # (spec/gaps.md).
-    oifname $UPLINK meta skuid { $CHECK_UID, $RELEASE_UID } drop
+    # The runners, their dockerd, their job containers, and BuildKit with its
+    # RUN steps reach the internet only through the proxy. A build gets the
+    # proxy as build arguments from its bake file. Root keeps a direct path
+    # (apt, the play).
+    oifname $UPLINK meta skuid { $CHECK_UID, $RELEASE_UID, $BUILDKIT_UID } drop
   }
 }
