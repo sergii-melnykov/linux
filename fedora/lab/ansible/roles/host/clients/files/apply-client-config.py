@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Point the login user's npm and cargo clients at infra-vm."""
+"""Point the login user's cargo client at infra-vm."""
 
 import json
 import os
@@ -7,7 +7,6 @@ import pathlib
 import re
 import sys
 
-NPM_REGISTRY = "https://npm.lab.local"
 CARGO_PUBLISH = "sparse+https://cargo.lab.local/api/v1/crates/"
 CARGO_PROXY = "sparse+https://cargo.lab.local/api/v1/cratesio/"
 TABLE_HEADER = re.compile(r"^\[[^\[\]]+\]$")
@@ -18,9 +17,7 @@ def main():
     if not ca.is_file():
         raise SystemExit(f"missing {ca}")
     home = pathlib.Path(os.environ["HOME"])
-    changed = False
-    changed |= install_npm(home / ".npmrc", ca)
-    changed |= install_cargo(home / ".cargo" / "config.toml", ca)
+    changed = install_cargo(home / ".cargo" / "config.toml", ca)
     print("changed" if changed else "unchanged")
 
 
@@ -30,38 +27,6 @@ def assignment(line):
         return None
     key, value = body.split("=", 1)
     return key.strip(), value.strip()
-
-
-def install_npm(path, ca):
-    wanted = {
-        "registry": NPM_REGISTRY,
-        "@me1a:registry": NPM_REGISTRY,
-        "//npm.lab.local/:cafile": str(ca),
-    }
-    previous = path.read_text() if path.exists() else ""
-    seen = set()
-    out = []
-    for line in previous.splitlines():
-        parsed = assignment(line)
-        if parsed is None:
-            out.append(line)
-            continue
-        key, value = parsed
-        if key == "cafile" and value == str(ca):
-            continue
-        if key in wanted:
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(f"{key}={wanted[key]}")
-            continue
-        out.append(line)
-    for key, value in wanted.items():
-        if key not in seen:
-            out.append(f"{key}={value}")
-    text = "\n".join(out).rstrip("\n") + "\n"
-    mode = 0o600 if "_authToken" in text else 0o644
-    return write_if_changed(path, text, mode)
 
 
 def install_cargo(path, ca):
@@ -121,15 +86,15 @@ def parse_tables(text):
     return preamble, tables
 
 
-def write_if_changed(path, text, mode=0o644):
+def write_if_changed(path, text):
     previous = path.read_text() if path.exists() else None
     if previous == text:
         if path.exists():
-            path.chmod(mode)
+            path.chmod(0o644)
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
-    path.chmod(mode)
+    path.chmod(0o644)
     return True
 
 

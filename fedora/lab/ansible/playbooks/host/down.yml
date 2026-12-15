@@ -1,7 +1,6 @@
 ---
 - name: Shut down lab guests on the Fedora host
   hosts: hypervisor
-  connection: local
   become: true
   gather_facts: false
   tasks:

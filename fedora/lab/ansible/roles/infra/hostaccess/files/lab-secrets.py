@@ -62,7 +62,6 @@ def main():
         base = f"/api/v1/repos/{org}/{repo}/actions/secrets"
         changed |= apply_secrets(gitea, base, f"repo/{org}/{repo}", secrets, prints)
 
-    write_fingerprints(prints)
     print("changed" if changed else "unchanged")
 
 
@@ -170,8 +169,7 @@ class Gitea:
 
     def call(self, method, path, body=None, missing_ok=False):
         if method == "GET":
-            sep = "&" if "?" in path else "?"
-            path = f"{path}{sep}{urllib.parse.urlencode({'limit': 50})}"
+            path = f"{path}?{urllib.parse.urlencode({'limit': 50})}"
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(
             self.base + path,

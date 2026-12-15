@@ -37,7 +37,7 @@
 
 # A plain reload skips an unchanged config, so new certificate files need --force.
 - name: Reload Caddy
-  when: caddyfile.changed or (lab_tls_changed | default(false) | bool)
+  when: caddyfile.changed or (lab_tls_changed | bool)
   ansible.builtin.command:
     argv:
       - docker-compose

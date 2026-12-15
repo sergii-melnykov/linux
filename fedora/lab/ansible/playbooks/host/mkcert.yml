@@ -1,7 +1,6 @@
 ---
 - name: Lab names and mkcert on the host
   hosts: localhost
-  connection: local
   gather_facts: false
   vars:
     lab_tls_issue:
@@ -35,7 +34,6 @@
     - name: Issue the certificates
       ansible.builtin.command:
         argv: "{{ ['mkcert', '-cert-file', lab_tls_dir ~ '/' ~ item.item.cert, '-key-file', lab_tls_dir ~ '/' ~ item.item.key] + item.item.names }}"
-      become: false
       loop: "{{ pair_sans.results }}"
       loop_control:
         label: "{{ item.item.cert }}"
@@ -56,7 +54,6 @@
         argv: [mkcert, -CAROOT]
       register: caroot
       changed_when: false
-      become: false
 
     - name: Copy root CA next to the leaf
       ansible.builtin.copy:
@@ -75,8 +72,6 @@
 
 - name: Point host package clients at infra-vm
   hosts: localhost
-  connection: local
-  become: false
   gather_facts: false
   roles:
     - clients

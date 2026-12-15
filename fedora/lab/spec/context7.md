@@ -21,7 +21,7 @@ Call Context7 before writing non-trivial configuration. Do not trust training-da
 | k3s | K3s | `/k3s-io/docs` | registries.yaml, Traefik, NetworkPolicy controller |
 | Docker Compose | Docker Compose | resolve at implementation time | volumes, healthcheck |
 | libvirt on the Fedora host | community.libvirt 2.4.0 | docs.ansible.com (Context7 has no collection index) | virt_net modify, virt define, virt get_xml |
-| Host and guest firewall | firewalld, nftables, ansible.posix | resolve at implementation time | firewalld policy, nftables forward chain |
+| Host and guest firewall | firewalld, nftables | resolve at implementation time | firewalld policy, nftables forward chain |
 | mkcert | mkcert | resolve at implementation time | CAROOT, multi-SAN certificate |
 | Ansible plays | Ansible | resolve at implementation time | import_playbook, ansible-vault, uri, assert, systemd timer |
 | cloudflared on apps-vm | cloudflared | resolve at implementation time | token service install, HTTP origin to localhost |

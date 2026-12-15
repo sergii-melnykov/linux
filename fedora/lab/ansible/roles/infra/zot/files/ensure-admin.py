@@ -10,22 +10,6 @@ HTPASSWD = pathlib.Path("/etc/lab/zot/htpasswd")
 ENV_PATH = pathlib.Path("/etc/lab/zot-admin.env")
 
 
-def merge_htpasswd(text, users):
-    lines = [line for line in text.splitlines() if line != ""]
-    present = set()
-    for line in lines:
-        if ":" in line:
-            present.add(line.split(":", 1)[0])
-    added = []
-    for user, hashed in users.items():
-        if user in present:
-            continue
-        lines.append(f"{user}:{hashed}")
-        added.append(user)
-    body = ("\n".join(lines) + "\n") if lines else ""
-    return body, added
-
-
 def main():
     import crypt
 
@@ -51,11 +35,11 @@ def main():
             sys.exit("bcrypt unavailable")
         pending[user] = hashed
     if pending:
-        merged, added = merge_htpasswd(current, pending)
-        if added:
-            HTPASSWD.write_text(merged)
-            HTPASSWD.chmod(0o644)
-            changed = True
+        lines = [line for line in current.splitlines() if line != ""]
+        lines += [f"{user}:{hashed}" for user, hashed in pending.items()]
+        HTPASSWD.write_text("\n".join(lines) + "\n")
+        HTPASSWD.chmod(0o644)
+        changed = True
     keys = []
     for user in users:
         keys.append(f"ZOT_USER_{user}")

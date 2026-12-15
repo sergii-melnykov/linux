@@ -5,7 +5,6 @@
   hosts: ci
   become: true
   roles:
-    - guest_agent
     - upgrades
     - ci_base
     - role: firewall

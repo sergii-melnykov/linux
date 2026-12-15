@@ -538,7 +538,6 @@
 
     - name: Read the Gitea admin env
       delegate_to: infra-vm
-      run_once: true
       ansible.builtin.slurp:
         src: /etc/lab/gitea-admin.env
       register: gitea_admin_env
@@ -549,7 +548,6 @@
     - name: Runners of organization {{ lab_gitea_org }}
       delegate_to: localhost
       become: false
-      run_once: true
       ansible.builtin.uri:
         url: https://git.lab.local/api/v1/orgs/{{ lab_gitea_org }}/actions/runners
         ca_path: "{{ lab_tls_dir }}/rootCA.pem"

@@ -25,28 +25,6 @@
           - "{{ images_dir }}/{{ item.name }}.qcow2"
           - "{{ item.disk_gib }}G"
 
-    - name: Read the guest disk size
-      ansible.builtin.command:
-        argv:
-          - qemu-img
-          - info
-          - --output=json
-          - --force-share
-          - "{{ images_dir }}/{{ item.name }}.qcow2"
-      register: disk_info
-      changed_when: false
-
-    - name: Resize the guest disk
-      ansible.builtin.command:
-        argv:
-          - qemu-img
-          - resize
-          - -f
-          - qcow2
-          - "{{ images_dir }}/{{ item.name }}.qcow2"
-          - "{{ item.disk_gib }}G"
-      when: (disk_info.stdout | from_json)["virtual-size"] | int != (item.disk_gib | int) * 1073741824
-
     - name: Cloud-init CIDATA volume
       community.libvirt.virt_volume:
         pool: lab-images

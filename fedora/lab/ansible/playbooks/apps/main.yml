@@ -3,7 +3,6 @@
   hosts: apps
   become: true
   roles:
-    - guest_agent
     - role: tls
       vars:
         lab_tls_pair: apps

@@ -68,39 +68,22 @@
     path: /usr/lib/systemd/system/virtqemud.service
   register: virtqemud_service
 
-- name: libvirtd socket unit
-  ansible.builtin.stat:
-    path: /usr/lib/systemd/system/libvirtd.socket
-  register: libvirtd_socket
+- name: Require modular libvirt
+  ansible.builtin.fail:
+    msg: /usr/lib/systemd/system/virtqemud.socket is missing; libvirt qemu is not installed
+  when: not virtqemud_socket.stat.exists
 
 - name: Start virtqemud.socket
   ansible.builtin.systemd:
     name: virtqemud.socket
     enabled: true
     state: started
-  when: virtqemud_socket.stat.exists
 
 - name: Enable virtqemud.service
   ansible.builtin.systemd:
     name: virtqemud.service
     enabled: true
   when: virtqemud_service.stat.exists
-
-- name: Start libvirtd.socket
-  ansible.builtin.systemd:
-    name: libvirtd.socket
-    enabled: true
-    state: started
-  when:
-    - not virtqemud_socket.stat.exists
-    - libvirtd_socket.stat.exists
-
-- name: Require a libvirt qemu socket
-  ansible.builtin.fail:
-    msg: libvirt qemu is not running
-  when:
-    - not virtqemud_socket.stat.exists
-    - not libvirtd_socket.stat.exists
 
 - name: Image directory
   ansible.builtin.file:
@@ -204,7 +187,7 @@
   community.libvirt.virt:
     name: "{{ item }}"
     command: get_xml
-  loop: "{{ lab_guests | map(attribute='name') | intersect(defined_domains.list_vms | default([])) }}"
+  loop: "{{ lab_guests | map(attribute='name') | intersect(defined_domains.list_vms) }}"
   register: domain_xml
   when: network_class.stdout == "structural"
 
@@ -305,8 +288,8 @@
     executable: /bin/bash
   when: lab_hook_te.changed or 'lab_libvirt_hook' not in lab_semodules.stdout_lines
 
-# ansible.posix.firewalld 2.2.2 has no option for policies (ingress and egress
-# zones), so the policy is a permanent firewalld file and a reload applies it.
+# The policy (ingress and egress zones) is a permanent firewalld file, and a
+# reload applies it.
 - name: firewalld policy docker to libvirt (devcontainers reach the lab VMs)
   ansible.builtin.copy:
     src: docker-to-lab.xml
@@ -319,17 +302,11 @@
 - name: Apply the firewalld policy before the guests start
   ansible.builtin.meta: flush_handlers
 
-- name: restorecon binary
-  ansible.builtin.stat:
-    path: /usr/sbin/restorecon
-  register: restorecon_bin
-
 - name: restorecon on the FORWARD helper
   ansible.builtin.command:
     argv: [restorecon, -F, /usr/local/sbin/lab-allow-forward.sh]
   changed_when: false
   failed_when: false
-  when: restorecon_bin.stat.exists
 
 - name: lab-forward service
   ansible.builtin.copy:
@@ -366,21 +343,21 @@
   loop: "{{ lab_guests }}"
   loop_control:
     label: "{{ item.name }}"
-  when: item.name not in (defined_domains.list_vms | default([]))
+  when: item.name not in (defined_domains.list_vms)
 
 - name: Grow the disk of a defined guest
   ansible.builtin.include_tasks: grow.yml
   loop: "{{ lab_guests }}"
   loop_control:
     label: "{{ item.name }}"
-  when: item.name in (defined_domains.list_vms | default([]))
+  when: item.name in (defined_domains.list_vms)
 
 - name: Discard and on_crash in the stored XML of a defined guest
   ansible.builtin.include_tasks: discard.yml
   loop: "{{ lab_guests }}"
   loop_control:
     label: "{{ item.name }}"
-  when: item.name in (defined_domains.list_vms | default([]))
+  when: item.name in (defined_domains.list_vms)
 
 - name: Autostart the lab guests
   community.libvirt.virt:
@@ -395,4 +372,3 @@
     argv: [restorecon, -R, "{{ images_dir }}"]
   changed_when: false
   failed_when: false
-  when: restorecon_bin.stat.exists

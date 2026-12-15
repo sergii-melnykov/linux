@@ -145,7 +145,7 @@
         path.write_text("\n".join(lines))
   no_log: true
 
-# Only root writes APP_TAG now, through the deploy command.
+# Only root writes APP_TAG, through the deploy command.
 - name: Env file mode
   ansible.builtin.file:
     path: "{{ item }}"

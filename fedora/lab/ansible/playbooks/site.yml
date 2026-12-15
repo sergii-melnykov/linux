@@ -4,7 +4,6 @@
 # The guest table preflight is the first task of role libvirt (host/libvirt.yml).
 - name: Preflight on the Fedora host
   hosts: hypervisor
-  connection: local
   become: true
   gather_facts: false
   tasks:

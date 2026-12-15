@@ -29,7 +29,6 @@
 
 - name: Organization registration token from Gitea
   delegate_to: infra-vm
-  run_once: true
   ansible.builtin.command:
     argv:
       - docker-compose
@@ -54,7 +53,6 @@
 # from Gitea Packages with the read-only pull login, outside the job containers.
 - name: Read the Gitea pull login
   delegate_to: infra-vm
-  run_once: true
   ansible.builtin.slurp:
     src: /etc/lab/gitea-pull.env
   register: ci_gitea_pull_env
@@ -75,5 +73,4 @@
   loop: "{{ ci_runners }}"
   loop_control:
     loop_var: runner
-    index_var: runner_index
     label: "{{ runner.name }}"

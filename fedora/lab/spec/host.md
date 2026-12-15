@@ -10,7 +10,7 @@ Everything is under `linux/fedora/lab/`: the spec, and one Ansible tree `ansible
 - `playbooks/infra`, `roles/infra`: infra-vm.
 - `playbooks/apps`, `roles/apps`: apps-vm.
 - `playbooks/ci`, `roles/ci`: ci-vm.
-- `roles/common`: `tls`, `upgrades`, `guest_agent`, and `firewall` (one role, a rules template per guest).
+- `roles/common`: `tls`, `upgrades`, and `firewall` (one role, a rules template per guest).
 - `playbooks/site.yml`, `playbooks/verify.yml`: the single run and the acceptance play.
 
 `roles_path` searches the five role directories, so a play names a role `gitea` or `libvirt`. Host setup scripts outside this tree stay where they are.
@@ -30,9 +30,9 @@ ansible-playbook playbooks/site.yml -K --ask-vault-pass
 Use the stock tool that owns the job. No custom installer, supervisor, or retention loop.
 
 - A person runs only `ansible-playbook`. A helper script inside a role is allowed where no stock module does the job (Gitea, Verdaccio, Kellnr, and Zot bootstrap; the FORWARD helper). Ansible installs and calls it.
-- Where a module exists, use it: `ansible.posix.firewalld` and not `firewall-cmd` in a shell task, `uri` and `assert` in `verify.yml`. `ansible.posix.firewalld` 2.2.2 cannot define a firewalld policy, so the docker-to-lab policy is a file in `/etc/firewalld/policies` and a `systemd` reload.
+- Where a module exists, use it: `uri` and `assert` in `verify.yml`, no `firewall-cmd` in a shell task. The docker-to-lab firewalld policy is a file in `/etc/firewalld/policies` and a `systemd` reload.
 - A new service is a file in a play, not a new `.sh`.
-- Collections: `community.libvirt`, `ansible.posix`, and `community.crypto`, pinned in `ansible/requirements.yml`.
+- Collections: `community.libvirt` and `community.crypto`, pinned in `ansible/requirements.yml`.
 - Do not shell out to `virsh`. `qemu-img create -b` stays a command task: `virt_volume` clones a pool volume and does not create a backing file.
 - Terraform, OpenTofu, and Pulumi are out: one host needs no state file, and a `running` flag would start guests that `down.yml` stopped.
 

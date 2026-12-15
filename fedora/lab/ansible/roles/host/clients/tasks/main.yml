@@ -14,7 +14,8 @@
     msg: "Missing {{ lab_tls_dir }}/rootCA.pem. Run playbooks/host/mkcert.yml first."
   when: not lab_ca.stat.exists
 
-- name: npm and cargo links to infra-vm
+# ~/.npmrc is written by role hostaccess, together with its token.
+- name: cargo links to infra-vm
   ansible.builtin.command:
     argv:
       - python3

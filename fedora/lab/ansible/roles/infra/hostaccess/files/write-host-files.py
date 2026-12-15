@@ -26,7 +26,7 @@ def main():
     kellnr = parse_env(os.environ["LAB_KELLNR_ENV"])
     zot = parse_env(os.environ["LAB_ZOT_ENV"])
     home = pathlib.Path(os.environ["HOME"])
-    scope = os.environ.get("LAB_NPM_SCOPE", "@me1a")
+    scope = os.environ["LAB_NPM_SCOPE"]
     gitea_user = gitea["GITEA_ADMIN_USER"]
     gitea_token = gitea["GITEA_ADMIN_TOKEN"]
     git_credentials = home / ".config" / "lab" / "git-credentials"

@@ -2,7 +2,7 @@
 """Print the state and inactive XML of one libvirt domain as JSON.
 
 Read-only. Used to prove that a run did not touch a domain outside the lab.
-community.libvirt has no way to read the inactive XML, and plays do not call virsh.
+community.libvirt has no way to read the inactive XML.
 """
 
 import json

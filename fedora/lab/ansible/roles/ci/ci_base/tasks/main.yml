@@ -126,7 +126,6 @@
       - dbus-user-session
       - slirp4netns
       - acl
-      - nftables
       - python3-cryptography
     state: present
     update_cache: true

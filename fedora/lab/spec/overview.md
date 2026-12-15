@@ -66,20 +66,20 @@ flowchart TD
     mkcert["host/mkcert.yml: /etc/hosts block, mkcert certs"]
 
     subgraph infraplay["infra/main.yml"]
-        i1["guest_agent, tls, upgrades, firewall lab_infra"]
+        i1["tls, upgrades, firewall lab_infra"]
         i2["gitea, caddy, squid, verdaccio, kellnr, zot"]
         i3["hostaccess: users, tokens, org secrets, host client files, branch protection"]
         i1 --> i2 --> i3
     end
 
     subgraph ciplay["ci/main.yml"]
-        c1["guest_agent, upgrades, ci_base, firewall lab_ci"]
+        c1["upgrades, ci_base, firewall lab_ci"]
         c2["buildkit, ci_runners: register to org lab"]
         c1 --> c2
     end
 
     subgraph appsplay["apps/main.yml"]
-        a1["guest_agent, tls, upgrades, firewall lab_guest"]
+        a1["tls, upgrades, firewall lab_guest"]
         a2["k3s: registries.yaml, CNPG operator, per-app namespaces, SAs, KUBECONFIG_* secrets"]
         a3["compose: start a project only if APP_TAG images exist in Gitea"]
         a4["tunnel: cloudflared unit + token"]

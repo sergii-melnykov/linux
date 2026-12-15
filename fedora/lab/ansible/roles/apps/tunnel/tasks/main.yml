@@ -1,12 +1,4 @@
 ---
-- name: Cloudflare apt keyring directory
-  ansible.builtin.file:
-    path: /usr/share/keyrings
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
 - name: Cloudflare apt key
   ansible.builtin.get_url:
     url: https://pkg.cloudflare.com/cloudflare-main.gpg
@@ -57,15 +49,6 @@
     name: cloudflared
     selection: hold
 
-# The firewall role creates the user before it loads the rules that name it.
-- name: cloudflared user
-  ansible.builtin.user:
-    name: cloudflared
-    system: true
-    shell: /usr/sbin/nologin
-    home: /nonexistent
-    create_home: false
-
 - name: Tunnel token directory
   ansible.builtin.file:
     path: /etc/lab/tunnel
@@ -74,6 +57,7 @@
     group: root
     mode: "0755"
 
+# The firewall role created user cloudflared before it loaded the rules that name it.
 - name: Tunnel token from the vault
   ansible.builtin.copy:
     content: "{{ lab_tunnel_token | trim }}\n"

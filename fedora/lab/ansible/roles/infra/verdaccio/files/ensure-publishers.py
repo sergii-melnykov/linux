@@ -19,27 +19,6 @@ COMPOSE = "/etc/lab/verdaccio/compose.yml"
 HTPASSWD = "/verdaccio/storage/htpasswd"
 
 
-def merge_htpasswd(text, users):
-    """Return htpasswd text with users appended when missing.
-
-    users maps a username to the password hash. Existing lines stay, including
-    users that are not in the map.
-    """
-    lines = [line for line in text.splitlines() if line != ""]
-    present = set()
-    for line in lines:
-        if ":" in line:
-            present.add(line.split(":", 1)[0])
-    added = []
-    for user, hashed in users.items():
-        if user in present:
-            continue
-        lines.append(f"{user}:{hashed}")
-        added.append(user)
-    body = ("\n".join(lines) + "\n") if lines else ""
-    return body, added
-
-
 def main():
     import crypt
 
@@ -65,10 +44,10 @@ def main():
             sys.exit("bcrypt unavailable")
         pending[user] = hashed
     if pending:
-        merged, added = merge_htpasswd(current, pending)
-        if added:
-            write_htpasswd(merged)
-            changed = True
+        lines = [line for line in current.splitlines() if line != ""]
+        lines += [f"{user}:{hashed}" for user, hashed in pending.items()]
+        write_htpasswd("\n".join(lines) + "\n")
+        changed = True
     for user in users:
         token_key = f"VERDACCIO_TOKEN_{user}"
         if token_key in env and env[token_key]:

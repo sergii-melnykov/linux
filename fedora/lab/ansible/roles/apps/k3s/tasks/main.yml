@@ -74,7 +74,7 @@
   when: (registries_file.changed or kubelet_gc_file.changed) and k3s_binary.stat.exists
 
 # The only lab names apps-vm needs: it pulls images and reads nothing from
-# npm or cargo. Role compose uses the same block.
+# npm or cargo.
 - name: Lab registry names
   ansible.builtin.blockinfile:
     path: /etc/hosts

@@ -3,7 +3,6 @@
   hosts: infra
   become: true
   roles:
-    - guest_agent
     - tls
     - upgrades
     - role: firewall
