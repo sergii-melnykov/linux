@@ -110,8 +110,7 @@
     - /etc/docker/certs.d/git.lab.local
     - /etc/docker/certs.d/zot.lab.local
 
-# Two files: the PHP containers never hold the MariaDB root password. A guest
-# with the old single file is split once; no password is rotated.
+# Two files: the PHP containers never hold the MariaDB root password.
 - name: Nadom env files
   ansible.builtin.script:
     cmd: nadom-env.py
@@ -214,14 +213,6 @@
     group: root
     mode: "0644"
   register: notebook_nginx_conf
-
-# Role k3s writes the one /etc/hosts block of this guest. This removes the
-# second block that this role wrote before.
-- name: Remove the second registry block from /etc/hosts
-  ansible.builtin.blockinfile:
-    path: /etc/hosts
-    marker: "# {mark} lab-registry"
-    state: absent
 
 - name: Lab CA for the guest docker daemon
   ansible.builtin.copy:

@@ -6,14 +6,9 @@ database name, user, and password. /etc/lab/nadom-db.env is for db: the same
 three as MYSQL_* and the root password. The PHP containers never hold the
 root password.
 
-Three states:
-- No file: both are generated with new passwords.
-- Only nadom.env, with the root password in it (the old single file): the
-  MYSQL_* lines move to nadom-db.env and the root password leaves nadom.env.
-  No password is rotated.
-- Both files, split: nothing is written.
-
-Prints "changed" when it wrote a file.
+With no file, both are generated with new passwords, and the script prints
+"changed". With both files, nothing is written. One file without the other
+is an error.
 """
 
 import os
@@ -24,14 +19,6 @@ import sys
 APP = pathlib.Path("/etc/lab/nadom.env")
 DB = pathlib.Path("/etc/lab/nadom-db.env")
 DB_KEYS = ("MYSQL_DATABASE", "MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD")
-# Keys that must not stay in the file of the PHP containers.
-NOT_FOR_APP = DB_KEYS + ("DB_ROOT_PASSWORD",)
-
-
-def key_of(line):
-    return line.split("=", 1)[0] if "=" in line else ""
-
-
 def read_env(lines):
     return dict(line.split("=", 1) for line in lines if "=" in line)
 
@@ -80,30 +67,12 @@ def main():
         print("changed")
         return
 
-    lines = [line for line in APP.read_text().splitlines() if line.strip()]
-    changed = False
-
     if not DB.exists():
-        old = read_env(lines)
-        missing = [key for key in DB_KEYS if not old.get(key)]
-        if missing:
-            sys.exit(f"{APP} has no {', '.join(missing)} and {DB} does not exist")
-        # The db file goes first: a stop after it loses no password.
-        write(DB, [f"{key}={old[key]}" for key in DB_KEYS])
-        changed = True
-
+        sys.exit(f"{APP} exists without {DB}: the root password of the database is lost")
     have = read_env(DB.read_text().splitlines())
     missing = [key for key in DB_KEYS if not have.get(key)]
     if missing:
         sys.exit(f"{DB} has no {', '.join(missing)}")
-
-    kept = [line for line in lines if key_of(line) not in NOT_FOR_APP]
-    if kept != lines:
-        write(APP, kept)
-        changed = True
-
-    if changed:
-        print("changed")
 
 
 if __name__ == "__main__":

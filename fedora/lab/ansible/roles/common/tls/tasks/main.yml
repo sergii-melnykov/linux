@@ -31,12 +31,6 @@
     mode: "0600"
   register: lab_tls_key
 
-- name: Remove the pair this guest must not hold
-  ansible.builtin.file:
-    path: "/etc/lab/tls/{{ item }}"
-    state: absent
-  loop: "{{ lab_tls_pairs | dict2items | rejectattr('key', 'equalto', lab_tls_pair) | map(attribute='value') | map('dict2items') | flatten | map(attribute='value') | list }}"
-
 - name: Copy root CA
   ansible.builtin.copy:
     src: "{{ lab_tls_dir }}/rootCA.pem"

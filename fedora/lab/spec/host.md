@@ -54,7 +54,7 @@ KVM and libvirt are already on the host. The host play installs `python3-libvirt
 - `host/libvirt.yml` defines the network, the image, and the three guests. It does not start them.
 - `host/up.yml` and `host/down.yml` start and shut down the guests.
 - A larger `disk_gib` in `guests.tsv` grows the disk of a defined guest: `libvirt.yml` grows the qcow2 (`virsh blockresize` while it runs), `up.yml` grows partition 1 and the ext4 root inside. A smaller `disk_gib` fails the play. The qcow2 files are thin, so a large virtual size costs host disk only as the guest writes.
-- The guest disk has `discard="unmap"`, so space freed inside a guest goes back to the host. `libvirt.yml` adds it to the stored XML of a defined guest without stopping it; it applies at the next cold start (`down.yml`, then `up.yml`). `up.yml` trims the root filesystem of each guest.
+- The guest disk has `discard="unmap"`, so space freed inside a guest goes back to the host. The root filesystem of a guest is mounted with `discard`.
 - A guest that crashes is restarted (`on_crash` `restart`).
 - All three guests autostart with the host. `down.yml` stops them until the next boot. A later `libvirt.yml` run does not start a guest that `down.yml` stopped.
 - Host RAM is about 62 GiB. The guests take 28 GiB, `melnykov` about 19 GiB.

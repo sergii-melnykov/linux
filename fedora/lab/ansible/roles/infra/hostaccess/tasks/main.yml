@@ -39,16 +39,6 @@
     creates: "/etc/lab/hostaccess/deploy-{{ item }}"
   loop: "{{ lab_compose_repo_project.values() | list }}"
 
-# The pair that both projects shared before. The apps play drops its public half
-# from authorized_keys in the same run.
-- name: Remove the shared deploy key pair
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/lab/hostaccess/deploy
-    - /etc/lab/hostaccess/deploy.pub
-
 # Fingerprint rule: a secret is written only when it is missing or its source
 # changed (spec/registries-auth.md). The k3s kubeconfig secrets come from the apps play.
 - name: Organization visibility, repositories, branch protection, and secrets

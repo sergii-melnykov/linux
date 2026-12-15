@@ -352,13 +352,6 @@
     label: "{{ item.name }}"
   when: item.name in (defined_domains.list_vms)
 
-- name: Discard and on_crash in the stored XML of a defined guest
-  ansible.builtin.include_tasks: discard.yml
-  loop: "{{ lab_guests }}"
-  loop_control:
-    label: "{{ item.name }}"
-  when: item.name in (defined_domains.list_vms)
-
 - name: Autostart the lab guests
   community.libvirt.virt:
     name: "{{ item.name }}"

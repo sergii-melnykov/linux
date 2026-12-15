@@ -55,10 +55,3 @@
       ansible.builtin.command:
         argv: [resize2fs, /dev/vda1]
       when: growpart is changed
-
-    # Blocks freed while the disk had no discard="unmap" go back to the host
-    # here. Later frees go through the discard mount option of the root.
-    - name: Trim the root filesystem
-      ansible.builtin.command:
-        argv: [fstrim, -v, /]
-      changed_when: false
