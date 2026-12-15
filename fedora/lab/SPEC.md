@@ -93,7 +93,8 @@ On a lab built from nothing, Gitea holds no code and no image. `site.yml` is gre
 - **A container on the host is the host.** Host Docker masquerades `docker0` to `192.168.130.1`, so a devcontainer reaches SSH and the k3s API of the guests like the host does.
 - **infra-vm services share one Docker network.** A compromised Verdaccio or Kellnr reaches the PostgreSQL port of Gitea and needs its password.
 - **The Ansible user is root on every guest.** Passwordless sudo, group `docker`, one SSH key, and `host_key_checking = False` on a network only the host reaches.
-- **Zot has no retention, and k3s falls back to `docker.io`.** The cache grows until someone clears it. When Zot is down, containerd pulls from the upstream directly.
+- **k3s falls back to `docker.io`.** When Zot is down, containerd pulls from the upstream directly.
+- **Verdaccio and Kellnr have no retention.** Verdaccio has no eviction for cached upstream tarballs, and the lab sets none for Kellnr. Their caches grow until someone clears them.
 - **App namespaces enforce Pod Security `baseline`, not `restricted`.**
 - **The `pull` token reads every image of `lab`.** It is the pull secret of every app namespace.
 - **`lab-check` cache volumes are shared.** One repository's check job can poison the yarn or cargo cache of another. Those caches never reach a release image.

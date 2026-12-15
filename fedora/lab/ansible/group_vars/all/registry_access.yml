@@ -7,10 +7,10 @@ lab_gitea_org_visibility: private
 lab_protected_branches:
   - main
   - staging
-# Gitea Packages cleanup for organization lab: keep the newest 20 versions of each
-# package, delete older versions past 30 days.
-lab_package_keep_count: 20
-lab_package_remove_days: 30
+# Gitea Packages cleanup for organization lab: keep the newest 10 versions of each
+# package, delete older versions past 7 days.
+lab_package_keep_count: 10
+lab_package_remove_days: 7
 lab_admin_user: admin
 lab_ci_user: ci
 lab_npm_scope: "@me1a"

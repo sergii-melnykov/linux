@@ -15,10 +15,11 @@ No Nexus. Caddy terminates TLS and reverse-proxies all four. Private OCI has one
 
 Clients:
 
-- `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 20 newest versions of each package and deletes older versions past 30 days. The infra play sets that cleanup rule (type `container`, which also holds the OCI Helm charts). Gitea has no API for it, so the play writes the rule into its table; the nightly `cleanup_packages` cron of Gitea applies it.
+- `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 10 newest versions of each package and deletes older versions past 7 days. The infra play sets that cleanup rule (type `container`, which also holds the OCI Helm charts). Gitea has no API for it, so the play writes the rule into its table; the nightly `cleanup_packages` cron of Gitea applies it.
 - `pnpm publish` / `npm publish` to `https://npm.lab.local`.
 - `cargo publish --registry kellnr`. `~/.cargo/config.toml` points crates.io at the Kellnr proxy and declares a separate registry for publish.
 - Each Zot upstream has its own prefix: `docker/` for Docker Hub, `ghcr/` for GHCR, `mcr/` for `mcr.microsoft.com`. A path is asked from one upstream only, so a Docker Hub namespace cannot answer for a GHCR image. Zot accepts Docker manifest media types (`http.compat: docker2s2`): mcr and many Docker Hub tags serve only those.
+- Zot retention: a cached image, tagged or untagged, stays while it was pulled or synced within 30 days. The daily garbage collection of Zot deletes the rest and its blobs. An image deleted this way is synced again on the next pull.
 - k3s `registries.yaml`: `docker.io` and `ghcr.io` through Zot with a `rewrite` to the prefix, `git.lab.local` to Gitea Packages, no auth for `git.lab.local`.
 - dockerd cannot rewrite a mirror path, so on apps-vm, ci-vm, and the host an image from an upstream is referenced as `zot.lab.local/<prefix>/<path>`, Docker Hub included. dockerd has no `registry-mirrors` entry for Zot.
 
