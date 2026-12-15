@@ -69,6 +69,7 @@ Outbound from Pods and containers:
 - Each gets a NetworkPolicy: ingress only from Traefik, from the same namespace, and from the CloudNativePG operator in `cnpg-system`. Staging of one app cannot reach prod of another.
 - CI uses ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, `admin` only in that one namespace. A staging token cannot touch prod. Neither can create namespaces or touch `kube-system`. The k3s admin file never leaves apps-vm except to the host user.
 - The pull secret in app namespaces holds the token of Gitea user `pull`, which reads packages and writes nothing.
+- Accepted risk: the tokens of `ci-staging` and `ci-prod` are ServiceAccount token Secrets with no expiry. Each is limited to one namespace and reaches the API only from ci-vm as user `release`. Rotation is deleting the Secret and running the apps play, which writes the new kubeconfig under the fingerprint rule.
 
 ## ci-vm
 
