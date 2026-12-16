@@ -34,6 +34,10 @@ table inet lab_ci {
     oifname "lo" tcp dport $BUILDKIT_PORT meta skuid != { $ROOT_UID, $RELEASE_UID } reject
     oifname "lo" accept
     ct state established,related accept
+    # The first load of this table starts conntrack, and it takes the play's
+    # open SSH session for a new connection. Without this rule the PRIVATE drop
+    # below eats sshd's replies and the play hangs.
+    oifname $UPLINK ip daddr $HOST tcp sport 22 accept
 
     oifname $UPLINK ip daddr $HOST meta l4proto { tcp, udp } th dport 53 accept
     oifname $UPLINK ip daddr $HOST udp dport 67 accept
