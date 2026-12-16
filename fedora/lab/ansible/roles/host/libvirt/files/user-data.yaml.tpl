@@ -14,8 +14,6 @@ users:
     ssh_authorized_keys:
       - "@SSH_PUBKEY@"
 packages:
-  - docker.io
   - qemu-guest-agent
 runcmd:
-  - [systemctl, enable, --now, docker]
   - [systemctl, enable, --now, qemu-guest-agent]

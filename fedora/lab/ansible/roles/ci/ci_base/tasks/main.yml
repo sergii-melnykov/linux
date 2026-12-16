@@ -33,17 +33,8 @@
   ansible.builtin.command: update-ca-certificates
   when: ci_lab_root.changed or not ci_lab_root_link.stat.exists
 
-# cloud-init installs Debian's docker.io on every guest and starts it as root.
-# Mask the system units first, so neither that daemon nor the docker-ce postinst
-# starts a rootful dockerd. A masked unit is a link to /dev/null.
-- name: Stop the system Docker daemon from cloud-init
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: stopped
-    enabled: false
-  loop: [docker.socket, docker.service]
-  failed_when: false
-
+# ci-vm has no system Docker. Masked units keep the docker-ce postinst from
+# starting a rootful dockerd. A masked unit is a link to /dev/null.
 - name: Mask the system Docker and containerd units
   ansible.builtin.file:
     src: /dev/null
@@ -57,16 +48,6 @@
   ansible.builtin.systemd:
     daemon_reload: true
   when: ci_masked is changed
-
-- name: Remove the system Docker socket
-  ansible.builtin.file:
-    path: /var/run/docker.sock
-    state: absent
-
-- name: Remove Debian's Docker packages
-  ansible.builtin.apt:
-    name: [docker.io, docker-compose, containerd, runc]
-    state: absent
 
 - name: Keyring directory
   ansible.builtin.file:
