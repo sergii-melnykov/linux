@@ -1,7 +1,4 @@
 ---
-- name: Preflight on the guest table
-  ansible.builtin.include_tasks: preflight.yml
-
 - name: Lab asset directory
   ansible.builtin.set_fact:
     lab_files: "{{ role_path }}/files"
@@ -35,10 +32,13 @@
   ansible.builtin.command:
     argv:
       - python3
-      - "{{ role_path }}/files/read-assets.py"
+      - "{{ lab_files }}/read-assets.py"
       - "{{ lab_files }}"
   register: lab_assets_raw
   changed_when: false
+
+- name: Preflight on the guest table
+  ansible.builtin.include_tasks: preflight.yml
 
 - name: Store the image pin and guest table
   ansible.builtin.set_fact:

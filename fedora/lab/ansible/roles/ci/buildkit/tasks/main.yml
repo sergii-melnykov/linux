@@ -172,7 +172,11 @@
     mode: "0644"
   register: ci_buildkit_unit
 
-- name: Start BuildKit
+- name: Start BuildKit, restart it after a change
+  vars:
+    buildkit_changed: >-
+      {{ ci_buildkit_link is changed or ci_buildkit_server_files is changed
+         or ci_buildkit_config is changed or ci_buildkit_unit is changed }}
   become_user: buildkit
   environment:
     XDG_RUNTIME_DIR: "/run/user/{{ ci_uid['buildkit'] }}"
@@ -181,20 +185,7 @@
     scope: user
     daemon_reload: true
     enabled: true
-    state: started
-
-- name: Restart BuildKit after a change
-  become_user: buildkit
-  environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ ci_uid['buildkit'] }}"
-  ansible.builtin.systemd_service:
-    name: buildkit.service
-    scope: user
-    daemon_reload: true
-    state: restarted
-  when: >-
-    ci_buildkit_link is changed or ci_buildkit_server_files is changed
-    or ci_buildkit_config is changed or ci_buildkit_unit is changed
+    state: "{{ 'restarted' if (buildkit_changed | bool) else 'started' }}"
 
 # --- Fail closed: the client pair works, and no certificate means no access ---
 

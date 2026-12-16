@@ -1,6 +1,6 @@
 ---
-# Guest view of the host and the home LAN (spec/network-security.md). Registers
-# lan_closed, host_closed, and dns_works; the calling play judges them.
+# Guest view of the host and the home LAN (spec/network-security.md). Sets
+# isolation_failures, a list that the calling play adds to its own failures.
 - name: Home LAN gateway is closed (no TCP on 53, 80, or 443)
   ansible.builtin.command:
     argv:
@@ -45,3 +45,20 @@
   register: dns_works
   changed_when: false
   failed_when: false
+
+- name: Isolation failures
+  ansible.builtin.set_fact:
+    isolation_failures: >-
+      {%- set out = [] -%}
+      {%- if lan_closed is skipped -%}
+      {%-   set _ = out.append('no home LAN gateway in host facts') -%}
+      {%- elif lan_closed.rc != 0 -%}
+      {%-   set _ = out.append(inventory_hostname ~ ' reaches the home LAN: ' ~ lan_closed.stdout) -%}
+      {%- endif -%}
+      {%- if host_closed.rc != 0 -%}
+      {%-   set _ = out.append(inventory_hostname ~ ' reaches the host: ' ~ host_closed.stdout) -%}
+      {%- endif -%}
+      {%- if dns_works.rc != 0 -%}
+      {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
+      {%- endif -%}
+      {{ out }}

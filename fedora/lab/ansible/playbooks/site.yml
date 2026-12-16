@@ -1,7 +1,7 @@
 ---
 # The single run: ansible-playbook playbooks/site.yml -K --ask-vault-pass
 # down.yml is never imported here.
-# The guest table preflight is the first task of role libvirt (host/libvirt.yml).
+# The guest table preflight runs in role libvirt before any libvirt change (host/libvirt.yml).
 - name: Preflight on the Fedora host
   hosts: hypervisor
   become: true

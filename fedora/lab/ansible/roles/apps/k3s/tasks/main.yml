@@ -129,21 +129,18 @@
       - sslip_cert.stat.exists
     fail_msg: "Missing {{ lab_tls_dir }}/sslip-cert.pem. Run playbooks/host/mkcert.yml first."
 
-- name: Copy sslip certificate
+- name: Copy the sslip pair
   ansible.builtin.copy:
-    src: "{{ lab_tls_dir }}/sslip-cert.pem"
-    dest: /etc/lab/tls/sslip-cert.pem
+    src: "{{ lab_tls_dir }}/{{ item.file }}"
+    dest: "/etc/lab/tls/{{ item.file }}"
     owner: root
     group: root
-    mode: "0644"
-
-- name: Copy sslip private key
-  ansible.builtin.copy:
-    src: "{{ lab_tls_dir }}/sslip-key.pem"
-    dest: /etc/lab/tls/sslip-key.pem
-    owner: root
-    group: root
-    mode: "0600"
+    mode: "{{ item.mode }}"
+  loop:
+    - { file: sslip-cert.pem, mode: "0644" }
+    - { file: sslip-key.pem, mode: "0600" }
+  loop_control:
+    label: "{{ item.file }}"
 
 - name: sslip default certificate
   ansible.builtin.command:

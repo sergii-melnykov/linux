@@ -156,37 +156,18 @@
     - /etc/lab/nadom-db.env
     - /etc/lab/notebook.env
 
-- name: Nadom compose file
+- name: Compose files, MariaDB config, and the URL fix after the first import
   ansible.builtin.copy:
-    src: nadom-compose.yml
-    dest: /etc/lab/nadom/compose.yml
+    src: "{{ item.src }}"
+    dest: "/etc/lab/{{ item.dest }}"
     owner: root
     group: root
-    mode: "0644"
-
-- name: Notebook compose file
-  ansible.builtin.copy:
-    src: notebook-compose.yml
-    dest: /etc/lab/notebook/compose.yml
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Nadom MariaDB config
-  ansible.builtin.copy:
-    src: nadom-my.cnf
-    dest: /etc/lab/nadom/my.cnf
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Nadom URL fix after the first import
-  ansible.builtin.copy:
-    src: nadom-99-fix-urls.sh
-    dest: /etc/lab/nadom/db-init/99-fix-urls.sh
-    owner: root
-    group: root
-    mode: "0755"
+    mode: "{{ item.mode | default('0644') }}"
+  loop:
+    - { src: nadom-compose.yml, dest: nadom/compose.yml }
+    - { src: notebook-compose.yml, dest: notebook/compose.yml }
+    - { src: nadom-my.cnf, dest: nadom/my.cnf }
+    - { src: nadom-99-fix-urls.sh, dest: nadom/db-init/99-fix-urls.sh, mode: "0755" }
 
 # Optional: MariaDB loads it only into an empty database. Without it the shop starts empty.
 - name: Nadom database dump on the host
@@ -228,26 +209,11 @@
 - name: Compose namespace
   ansible.builtin.command:
     argv:
-      - /usr/local/bin/k3s
-      - kubectl
-      - create
-      - namespace
-      - compose
-      - --dry-run=client
-      - -o
-      - yaml
-  register: compose_namespace
-  changed_when: false
-
-- name: Apply compose namespace
-  ansible.builtin.command:
-    argv:
-      - /usr/local/bin/k3s
-      - kubectl
-      - apply
-      - -f
-      - "-"
-    stdin: "{{ compose_namespace.stdout }}"
+      - /bin/bash
+      - -c
+      - >-
+        /usr/local/bin/k3s kubectl create namespace compose --dry-run=client -o yaml
+        | /usr/local/bin/k3s kubectl apply -f -
   register: namespace_apply
   changed_when: namespace_apply.stdout is search('created|configured')
 
@@ -303,8 +269,18 @@
 - name: Which Compose projects have their images
   ansible.builtin.include_tasks: images.yml
 
-# Only the token of Gitea user pull is on apps-vm: it reads packages and writes nothing.
-- name: Log Docker in to Gitea Packages as the pull user
+# Zot allows anonymous read, but it answers the /v2/ ping of Docker 20.10 with
+# 401 and that daemon then refuses to pull without a login.
+- name: Read the Zot pull login
+  ansible.builtin.slurp:
+    src: /etc/lab/zot-admin.env
+  delegate_to: infra-vm
+  register: zot_env
+  no_log: true
+
+# Only read-only logins are on apps-vm: Gitea user pull reads packages, Zot
+# user pull reads images, and neither writes.
+- name: Log Docker in to Gitea Packages and Zot as the pull users
   ansible.builtin.command:
     argv:
       - python3
@@ -317,45 +293,21 @@
             if "=" in line
         )
         subprocess.run(
-            ["docker", "login", "git.lab.local", "--username", vals["GITEA_PULL_USER"], "--password-stdin"],
-            input=vals["GITEA_PULL_TOKEN"],
+            ["docker", "login", os.environ["LAB_REG_HOST"], "--username", vals[os.environ["LAB_REG_USER_KEY"]], "--password-stdin"],
+            input=vals[os.environ["LAB_REG_PASSWORD_KEY"]],
             text=True,
             check=True,
         )
   environment:
-    LAB_REG_ENV: "{{ gitea_pull_env.content | b64decode }}"
-  no_log: true
-  changed_when: false
-
-# Zot allows anonymous read, but it answers the /v2/ ping of Docker 20.10 with
-# 401 and that daemon then refuses to pull without a login. User pull reads only.
-- name: Read the Zot pull login
-  ansible.builtin.slurp:
-    src: /etc/lab/zot-admin.env
-  delegate_to: infra-vm
-  register: zot_env
-  no_log: true
-
-- name: Log Docker in to Zot as the read-only pull user
-  ansible.builtin.command:
-    argv:
-      - python3
-      - -c
-      - |
-        import os, subprocess
-        vals = dict(
-            line.split("=", 1)
-            for line in os.environ["LAB_ZOT_ENV"].splitlines()
-            if "=" in line
-        )
-        subprocess.run(
-            ["docker", "login", "zot.lab.local", "--username", vals["ZOT_USER_pull"], "--password-stdin"],
-            input=vals["ZOT_PASSWORD_pull"],
-            text=True,
-            check=True,
-        )
-  environment:
-    LAB_ZOT_ENV: "{{ zot_env.content | b64decode }}"
+    LAB_REG_HOST: "{{ item.host }}"
+    LAB_REG_ENV: "{{ item.env.content | b64decode }}"
+    LAB_REG_USER_KEY: "{{ item.user }}"
+    LAB_REG_PASSWORD_KEY: "{{ item.password }}"
+  loop:
+    - { host: git.lab.local, env: "{{ gitea_pull_env }}", user: GITEA_PULL_USER, password: GITEA_PULL_TOKEN }
+    - { host: zot.lab.local, env: "{{ zot_env }}", user: ZOT_USER_pull, password: ZOT_PASSWORD_pull }
+  loop_control:
+    label: "{{ item.host }}"
   no_log: true
   changed_when: false
 

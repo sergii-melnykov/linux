@@ -8,20 +8,11 @@
       ansible.builtin.command: /usr/local/sbin/lab-allow-forward.sh
       changed_when: false
 
-    - name: Start infra-vm
+    - name: Start the guests
       community.libvirt.virt:
-        name: infra-vm
+        name: "{{ item }}"
         state: running
-
-    - name: Start apps-vm
-      community.libvirt.virt:
-        name: apps-vm
-        state: running
-
-    - name: Start ci-vm
-      community.libvirt.virt:
-        name: ci-vm
-        state: running
+      loop: [infra-vm, apps-vm, ci-vm]
 
 - name: Wait until lab guests finish cloud-init
   hosts: lab

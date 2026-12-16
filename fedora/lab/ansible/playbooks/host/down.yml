@@ -4,20 +4,11 @@
   become: true
   gather_facts: false
   tasks:
-    - name: Shut down infra-vm
+    - name: Shut down the guests
       community.libvirt.virt:
-        name: infra-vm
+        name: "{{ item }}"
         state: shutdown
-
-    - name: Shut down apps-vm
-      community.libvirt.virt:
-        name: apps-vm
-        state: shutdown
-
-    - name: Shut down ci-vm
-      community.libvirt.virt:
-        name: ci-vm
-        state: shutdown
+      loop: [infra-vm, apps-vm, ci-vm]
 
     # state: shutdown only asks the guest to power off. Without this wait a
     # following up.yml sees a guest that is still stopping as running, leaves

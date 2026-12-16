@@ -387,17 +387,7 @@
           {%-     set _ = out.append(s.item ~ ' not running: ' ~ (missing | join(', ') or s.stderr or r.stderr)) -%}
           {%-   endif -%}
           {%- endfor -%}
-          {%- if lan_closed is skipped -%}
-          {%-   set _ = out.append('no home LAN gateway in host facts') -%}
-          {%- elif lan_closed.rc != 0 -%}
-          {%-   set _ = out.append('apps-vm reaches the home LAN: ' ~ lan_closed.stdout) -%}
-          {%- endif -%}
-          {%- if host_closed.rc != 0 -%}
-          {%-   set _ = out.append('apps-vm reaches the host: ' ~ host_closed.stdout) -%}
-          {%- endif -%}
-          {%- if dns_works.rc != 0 -%}
-          {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
-          {%- endif -%}
+          {%- set _ = out.extend(isolation_failures) -%}
           {%- if nft_table.rc != 0 -%}
           {%-   set _ = out.append('nftables table lab_guest is not loaded: ' ~ nft_table.stderr) -%}
           {%- endif -%}
@@ -447,94 +437,24 @@
 
     # User check runs the jobs of runner ci-vm-check. The proxy answer is the
     # control of the direct probe: the internet is there, the direct way is not.
-    - name: Direct connection of user check to the internet
+    - name: User check around and through the proxy
+      vars:
+        through_proxy: [--proxy, "{{ lab_proxy_url }}"]
       ansible.builtin.command:
-        argv:
-          - /usr/sbin/runuser
-          - --user
-          - check
-          - --
-          - curl
-          - --silent
-          - --output
-          - /dev/null
-          - --write-out
-          - "%{http_code}"
-          - --max-time
-          - "8"
-          - --noproxy
-          - "*"
-          - https://deb.debian.org/
-      register: proxy_direct
+        argv: >-
+          {{ ['/usr/sbin/runuser', '--user', 'check', '--', 'curl', '--silent', '--output', '/dev/null',
+              '--write-out', '%{http_code}', '--max-time', item.max_time] + item.args }}
+      loop:
+        - { name: direct, max_time: "8", args: [--noproxy, "*", "https://deb.debian.org/"] }
+        - { name: allowed, max_time: "30", args: "{{ through_proxy + ['https://deb.debian.org/'] }}" }
+        - { name: private, max_time: "15", args: "{{ through_proxy + ['http://' ~ hostvars['infra-vm'].ansible_host ~ '/'] }}" }
+        - { name: outside, max_time: "15", args: "{{ through_proxy + ['http://example.com/'] }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      register: proxy_probe
       changed_when: false
       failed_when: false
-
-    - name: Allowed host through the proxy
-      ansible.builtin.command:
-        argv:
-          - /usr/sbin/runuser
-          - --user
-          - check
-          - --
-          - curl
-          - --silent
-          - --output
-          - /dev/null
-          - --write-out
-          - "%{http_code}"
-          - --max-time
-          - "30"
-          - --proxy
-          - "{{ lab_proxy_url }}"
-          - https://deb.debian.org/
-      register: proxy_allowed
-      changed_when: false
-      failed_when: false
-
-    - name: Lab address through the proxy
-      ansible.builtin.command:
-        argv:
-          - /usr/sbin/runuser
-          - --user
-          - check
-          - --
-          - curl
-          - --silent
-          - --output
-          - /dev/null
-          - --write-out
-          - "%{http_code}"
-          - --max-time
-          - "15"
-          - --proxy
-          - "{{ lab_proxy_url }}"
-          - "http://{{ hostvars['infra-vm'].ansible_host }}/"
-      register: proxy_private
-      changed_when: false
-      failed_when: false
-
-    - name: Host outside the allowlist through the proxy
-      ansible.builtin.command:
-        argv:
-          - /usr/sbin/runuser
-          - --user
-          - check
-          - --
-          - curl
-          - --silent
-          - --output
-          - /dev/null
-          - --write-out
-          - "%{http_code}"
-          - --max-time
-          - "15"
-          - --proxy
-          - "{{ lab_proxy_url }}"
-          - http://example.com/
-      register: proxy_outside
-      changed_when: false
-      failed_when: false
-      when: lab_proxy_enforce | bool
+      when: item.name != 'outside' or lab_proxy_enforce | bool
 
     - name: Read the Gitea admin env
       delegate_to: infra-vm
@@ -565,31 +485,22 @@
       ansible.builtin.set_fact:
         ci_failures: >-
           {%- set out = [] -%}
-          {%- if lan_closed is skipped -%}
-          {%-   set _ = out.append('no home LAN gateway in host facts') -%}
-          {%- elif lan_closed.rc != 0 -%}
-          {%-   set _ = out.append('ci-vm reaches the home LAN: ' ~ lan_closed.stdout) -%}
-          {%- endif -%}
-          {%- if host_closed.rc != 0 -%}
-          {%-   set _ = out.append('ci-vm reaches the host: ' ~ host_closed.stdout) -%}
-          {%- endif -%}
-          {%- if dns_works.rc != 0 -%}
-          {%-   set _ = out.append('DNS through 192.168.130.1 failed') -%}
-          {%- endif -%}
+          {%- set _ = out.extend(isolation_failures) -%}
           {%- if nft_table.rc != 0 -%}
           {%-   set _ = out.append('nftables table lab_ci is not loaded: ' ~ nft_table.stderr) -%}
           {%- endif -%}
-          {%- if proxy_direct.rc == 0 -%}
-          {%-   set _ = out.append('user check reaches the internet without the proxy: ' ~ proxy_direct.stdout) -%}
+          {%- set probe = dict(proxy_probe.results | map(attribute='item.name') | zip(proxy_probe.results)) -%}
+          {%- if probe.direct.rc == 0 -%}
+          {%-   set _ = out.append('user check reaches the internet without the proxy: ' ~ probe.direct.stdout) -%}
           {%- endif -%}
-          {%- if proxy_allowed.stdout != '200' -%}
-          {%-   set _ = out.append('proxy answered an allowed host with ' ~ (proxy_allowed.stdout or proxy_allowed.stderr) ~ ', want 200') -%}
+          {%- if probe.allowed.stdout != '200' -%}
+          {%-   set _ = out.append('proxy answered an allowed host with ' ~ (probe.allowed.stdout or probe.allowed.stderr) ~ ', want 200') -%}
           {%- endif -%}
-          {%- if proxy_private.stdout != '403' -%}
-          {%-   set _ = out.append('proxy answered a lab address with ' ~ (proxy_private.stdout or proxy_private.stderr) ~ ', want 403') -%}
+          {%- if probe.private.stdout != '403' -%}
+          {%-   set _ = out.append('proxy answered a lab address with ' ~ (probe.private.stdout or probe.private.stderr) ~ ', want 403') -%}
           {%- endif -%}
-          {%- if proxy_outside is not skipped and proxy_outside.stdout != '403' -%}
-          {%-   set _ = out.append('proxy answered a host outside the allowlist with ' ~ (proxy_outside.stdout or proxy_outside.stderr) ~ ', want 403') -%}
+          {%- if probe.outside is not skipped and probe.outside.stdout != '403' -%}
+          {%-   set _ = out.append('proxy answered a host outside the allowlist with ' ~ (probe.outside.stdout or probe.outside.stderr) ~ ', want 403') -%}
           {%- endif -%}
           {%- if gitea_admin_env.content is not defined -%}
           {%-   set _ = out.append('could not read /etc/lab/gitea-admin.env on infra-vm') -%}
