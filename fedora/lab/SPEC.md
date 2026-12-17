@@ -111,7 +111,7 @@ On a lab built from nothing, Gitea holds no code and no image. `site.yml` is gre
 - Moving the lab to other hardware. Variables for the subnet, addresses, or domain.
 - Backup of any guest or app, to R2 or anywhere else.
 - A third guest for public apps.
-- A prod release of `app-skeleton`. apps-vm (12 GiB) has no room for a second copy next to staging. Namespace `app-skeleton` and ServiceAccount `ci-prod` exist because every name in `lab_k3s_apps` gets both, and its memory quota is 256Mi so that a deploy fails at once.
+- A prod release of `app-skeleton` or `seo-platform`. apps-vm (12 GiB) has no room for a second copy next to staging. Namespaces `app-skeleton` and `seo-platform` and their ServiceAccount `ci-prod` exist because every name in `lab_k3s_apps` gets both, and their memory quota is 256Mi so that a deploy fails at once.
 - Cloudflare API calls from Ansible or from CI.
 - Sonatype Nexus. Terraform, OpenTofu, Pulumi.
 - A script a person must run. An Ansible task whose only action is a raw `virsh` command.
