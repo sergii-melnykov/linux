@@ -9,6 +9,7 @@
 | Layer | What | Where defined |
 | ----- | ---- | ------------- |
 | Cluster + registry | Minikube (docker driver), `ctlptl-registry` on `localhost:5050` (in-cluster `ctlptl-registry:5000`) | `scripts/dev/ensure-minikube-ctlptl.sh` |
+| Docker host checks | plain-HTTP push to `:5050`; BuildKit GC keeps cache mounts 30 days (default 48 h drops the yarn/cargo caches of the dev base images). Missing setting → the script prints the `daemon.json` fix | `scripts/dev/ensure-minikube-ctlptl.sh` |
 | Addons | `ingress`, `metrics-server`, `storage-provisioner`, `default-storageclass`, ingress admission webhook CA fix | `scripts/dev/lib/minikube-addons.sh` |
 | TLS | cert-manager + **`dev-mkcert`** (mkcert CA) or **`dev-selfsigned`** fallback + trust-manager Bundle | `scripts/dev/lib/platform-*.sh` |
 | Operators | CloudNativePG (`cnpg-system`), `plugin-barman-cloud` | `scripts/dev/lib/platform-operators.sh` |

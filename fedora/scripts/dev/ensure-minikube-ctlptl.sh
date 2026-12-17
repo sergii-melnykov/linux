@@ -72,6 +72,53 @@ EOF
   exit 1
 }
 
+# BuildKit's default GC drops cache mounts (cargo registry, cargo target, yarn cache) that no
+# build used for 48 hours, so dev images rebuild from nothing after a weekend. The custom
+# policy keeps them for 30 days. Not fatal: builds work without it, only slower after a pause.
+ensure_docker_build_cache_gc() {
+  local daemon_json="/etc/docker/daemon.json"
+  if [[ -r "${daemon_json}" ]] && python3 - "${daemon_json}" <<'PY' 2>/dev/null; then
+import json, sys
+data = json.load(open(sys.argv[1]))
+sys.exit(0 if data.get("builder", {}).get("gc", {}).get("policy") else 1)
+PY
+    return 0
+  fi
+  warn "Docker build cache GC uses the defaults: cache mounts unused for 48h are deleted."
+  info "One-time fix (merges ${daemon_json}, then restarts Docker; running containers stop):"
+  cat <<'EOF'
+  sudo python3 - <<'PY'
+import json, pathlib, shutil
+p = pathlib.Path("/etc/docker/daemon.json")
+data = json.loads(p.read_text()) if p.exists() and p.read_text().strip() else {}
+root = pathlib.Path("/var/lib/docker")
+disk_gb = shutil.disk_usage(root if root.exists() else "/").total // 10**9
+# Rules 2-4 repeat Docker's defaults (10% / 80% / 20% of the disk); rule 1 is the change.
+limits = {
+    "reservedSpace": "%dGB" % (disk_gb // 10),
+    "maxUsedSpace": "%dGB" % (disk_gb * 8 // 10),
+    "minFreeSpace": "%dGB" % (disk_gb * 2 // 10),
+}
+data.setdefault("builder", {})["gc"] = {
+    "enabled": True,
+    "policy": [
+        {
+            "filter": ["type=source.local,type=exec.cachemount,type=source.git.checkout"],
+            "keepDuration": "720h",
+            "reservedSpace": "80GB",
+        },
+        dict(limits, keepDuration="1440h"),
+        dict(limits),
+        dict(limits, all=True),
+    ],
+}
+p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+  sudo systemctl restart docker
+  docker buildx inspect | grep -A4 'GC Policy rule#0'   # expect Keep Duration: 720h0m0s
+EOF
+}
+
 apply_ctlptl_cluster() {
   compute_minikube_resources
 
@@ -121,6 +168,7 @@ ensure_kubeconfig_permissions() {
 main() {
   check_cluster_tools
   ensure_docker_insecure_registry "${DEV_REGISTRY_PORT}"
+  ensure_docker_build_cache_gc
   apply_ctlptl_cluster
 
   info "Switching context to ${CLUSTER_NAME}"
