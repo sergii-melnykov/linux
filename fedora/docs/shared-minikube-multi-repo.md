@@ -50,7 +50,7 @@ Reference implementation: `parsing-platform`. Copy the shape, not the content:
 
 - `mise.toml`: pins only repo tools (`tilt`, `node`, `yarn`, `helm` for the dev container) and tasks `up` (`depends = ["cluster:ensure"]`, then `tilt up`), `down`, `reset`, `setup`. Cluster tools (`ctlptl`, `kubectl`, `minikube`) and `cluster:*` tasks are global (`~/.config/mise/config.toml`).
 - `Tiltfile`: `default_registry('localhost:5050')`, `allow_k8s_contexts('minikube')`, sslip.io `--set` values from `dev-domains.conf`, one `docker_build` per `Dockerfile.dev` with `live_update`, `helm_resource` for infra, `k8s_yaml(helm())` for services, `local_resource` MCP bridges for the dev container.
-- `Dockerfile.dev` per workload (TypeScript + Rust): agent docs in **dev-agents-kit** — skill `app-k8s` → `references/dev-workload-images.md`; copy-paste starters in `docs/how-to/examples/dev-workload-images/`.
+- `Dockerfile.dev` per workload (TypeScript + Rust): agent docs in **tool-dev-agents** — skill `app-k8s` → `references/dev-workload-images.md`; copy-paste starters in `docs/how-to/examples/dev-workload-images/`.
 - Do not install cert-manager, issuers or CNPG from the repo.
 
 ## Not migrated yet
