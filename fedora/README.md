@@ -12,13 +12,13 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 ### Development Tools
 
 - **Git** - Version control with user configuration
-- **Node.js / Python** - Via **mise** (Node LTS, pnpm, yarn, Python 3.14); see `config/mise-global.toml` and `10_mise.sh`
+- **Node.js / Python** - Via **mise** (Node LTS, yarn, Python 3.14); see `config/mise-global.toml` and `10_mise.sh`
 - **VS Code** - Microsoft's code editor
 
 ### Containerization & Orchestration
 
 - **Docker Engine** - Container runtime with Docker Compose plugin
-- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Python**, and the shared Minikube toolchain: **ctlptl**, pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
+- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **yarn**, **Python**, and the shared Minikube toolchain: **ctlptl**, pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
 - **mkcert** - Local TLS CA for the lab (`playbooks/host/mkcert.yml`) and Minikube dev TLS (`26_mkcert.sh`)
 - **jq / yq** - JSON/YAML CLI tools for inspecting deploy artifacts and values files
 
@@ -127,7 +127,7 @@ The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired 
 5. **06_vscode.sh** - Code editor
 6. **07_ssh.sh** - SSH setup
 7. **09_chrome.sh** - Web browser
-8. **10_mise.sh** - mise + Node LTS / pnpm / yarn / Python and global K8s tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
+8. **10_mise.sh** - mise + Node LTS / yarn / Python and global K8s tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
 9. **12_docker.sh** - Container runtime
 10. **15_gnome_extensions.sh** - Desktop extensions
 11. **16_viber.sh** - Messaging app
@@ -203,7 +203,6 @@ docker run hello-world
 # mise tools
 mise --version
 node --version
-pnpm --version
 yarn --version
 python --version
 kubectl version --client

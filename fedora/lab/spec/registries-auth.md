@@ -16,7 +16,7 @@ No Nexus. Caddy terminates TLS and reverse-proxies all four. Private OCI has one
 Clients:
 
 - `docker push git.lab.local/<org>/<app>:<tag>`, `helm push` to `oci://git.lab.local/...`. Gitea Packages keeps the 10 newest versions of each package and deletes older versions past 7 days. The infra play sets that cleanup rule (type `container`, which also holds the OCI Helm charts). Gitea has no API for it, so the play writes the rule into its table; the nightly `cleanup_packages` cron of Gitea applies it.
-- `pnpm publish` / `npm publish` to `https://npm.lab.local`.
+- `yarn publish` / `npm publish` to `https://npm.lab.local`.
 - `cargo publish --registry kellnr`. `~/.cargo/config.toml` points crates.io at the Kellnr proxy and declares a separate registry for publish.
 - Each Zot upstream has its own prefix: `docker/` for Docker Hub, `ghcr/` for GHCR, `mcr/` for `mcr.microsoft.com`. A path is asked from one upstream only, so a Docker Hub namespace cannot answer for a GHCR image. Zot accepts Docker manifest media types (`http.compat: docker2s2`): mcr and many Docker Hub tags serve only those.
 - Zot retention: a cached image, tagged or untagged, stays while it was pulled or synced within 30 days. The daily garbage collection of Zot deletes the rest and its blobs. An image deleted this way is synced again on the next pull.
@@ -40,7 +40,7 @@ Organization `lab` holds Actions secrets `REGISTRY_TOKEN`, `NPM_TOKEN`, `NPM_LAB
 
 ## Host client files
 
-The infra play writes the laptop's files for `admin`, so `git`, `pnpm`, `cargo`, `docker`, and `helm` work without a second login.
+The infra play writes the laptop's files for `admin`, so `git`, `yarn`, `cargo`, `docker`, and `helm` work without a second login.
 
 - One Gitea token serves git, docker, and helm.
 - npm and Cargo tokens are their own. The Cargo token goes to `~/.cargo/credentials.toml`, never to `config.toml`.

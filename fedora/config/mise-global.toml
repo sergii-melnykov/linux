@@ -1,6 +1,6 @@
 # Global dev tooling (mise). Installed to ~/.config/mise/config.toml by scripts/setup/10_mise.sh
 #
-# Only host-wide tools live here: user-level defaults (node/pnpm/yarn/python) and the shared
+# Only host-wide tools live here: user-level defaults (node/yarn/python) and the shared
 # Minikube toolchain used by `cluster:ensure` outside any repo (ctlptl, kubectl, helm, minikube).
 # Repo-specific pins (tilt, node, yarn, helm for the dev container, ...) live in each repo's
 # mise.toml and override these defaults inside the repo. Do not duplicate them here.
@@ -9,7 +9,6 @@
 
 [tools]
 node = "lts"
-pnpm = "latest"
 yarn = "1.22.22"
 python = "3.14"
 ctlptl = "0.9.6"

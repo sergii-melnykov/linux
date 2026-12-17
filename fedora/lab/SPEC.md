@@ -59,7 +59,7 @@ Three Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), st
 
 After the infra play, with no further step:
 
-- On the host, `git`, `pnpm`, `cargo`, `docker`, and `helm` talk to the lab without a second login.
+- On the host, `git`, `yarn`, `cargo`, `docker`, and `helm` talk to the lab without a second login.
 - The organization secrets exist.
 - apps-vm pulls OCI images from Zot and Gitea Packages. It has no npm or Cargo client config.
 
