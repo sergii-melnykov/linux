@@ -71,7 +71,7 @@ verify does not assert image tags, Caddyfile contents, or SQL schema. No play pu
 
 On a lab built from nothing, Gitea holds no code and no image. `site.yml` is green at that point, with both Compose projects reported as `not deployed`. A person then does these steps, in this order. None of them is a play, and a repeated `site.yml` does not undo any of them.
 
-1. **Build the job image from the host.** Every job runs in `git.lab.local/lab/ci-tools`, the job that would build it included. Push repository `lab/ci-tools` to `git.lab.local`, build its image on the host, and push it with the host `admin` login that the infra play wrote. Later versions are built by CI.
+1. **Build the job image from the host.** Every job runs in `git.lab.local/lab/tool-ci-image`, the job that would build it included. Push repository `lab/tool-ci-image` to `git.lab.local`, build its image on the host, and push it with the host `admin` login that the infra play wrote. Later versions are built by CI.
 2. **Push the application repositories** to `git.lab.local`: `lab/master-nadom`, `lab/notebook`, and each name in `lab_k3s_apps`.
 3. **Build and start the Compose apps.** Start `deploy.yml` of `lab/master-nadom` and of `lab/notebook` through `workflow_dispatch`, with `deploy` true. The run builds the images, and the deploy command on apps-vm writes the sha to `APP_TAG` and starts the project.
 4. **Set the app secrets** `<ENV>_INFRA_VALUES` and `<ENV>_SERVICES_VALUES` of each k3s app repository in Gitea, then push to `staging`.

@@ -4,7 +4,7 @@ ci_runner_sha256: c5100ff3c201163080fedd66153c0d80c2941e835ded2df627444ed78a9167
 ci_runner_url: "https://dl.gitea.com/gitea-runner/{{ ci_runner_version }}/gitea-runner-{{ ci_runner_version }}-linux-amd64"
 
 # Default job image of both labels, pinned by digest. Workflows that need more
-# tools set `container:` to git.lab.local/lab/ci-tools:<version>.
+# tools set `container:` to git.lab.local/lab/tool-ci-image:<version>.
 ci_job_image: docker.gitea.com/runner-images:ubuntu-24.04@sha256:952327990c9d5bcae2e16886d85cf54d9e59f4ef9e943908da8d8a79b76c0e80
 
 # Read-only mounts into every job: the system CA bundle (it trusts the mkcert root).

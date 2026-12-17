@@ -35,5 +35,5 @@ lab_compose_repo_project:
   notebook: notebook
 lab_compose_repos: "{{ lab_compose_repo_project.keys() | list }}"
 # Source of the job image of every workflow (spec/ci-deploy.md).
-lab_tools_repo: ci-tools
+lab_tools_repo: tool-ci-image
 lab_protected_repos: "{{ lab_k3s_apps + lab_compose_repos + [lab_tools_repo] }}"

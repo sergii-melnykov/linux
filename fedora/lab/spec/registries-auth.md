@@ -61,4 +61,4 @@ A repository in `lab_k3s_apps` that does not exist is created by the play, empty
 
 **Fingerprint rule.** Gitea never returns a secret, so the play keeps a SHA-256 of each secret's source in `/etc/lab/hostaccess/fingerprints` on infra-vm. It writes a secret when the secret is missing or its fingerprint differs, and at no other time. A repeated run writes nothing. A rebuilt apps-vm gets new kubeconfig secrets on the next run.
 
-Branches `main` and `staging` are protected: no force push, no deletion. The infra play sets the protection for each repository in `lab_k3s_apps` and `lab_compose_repos`, and for `lab/ci-tools`.
+Branches `main` and `staging` are protected: no force push, no deletion. The infra play sets the protection for each repository in `lab_k3s_apps` and `lab_compose_repos`, and for `lab/tool-ci-image`.
