@@ -37,7 +37,7 @@ mise run cluster:status
 
 Per-repo: `mise run cluster:ensure` once, then `mise run up` / `tilt up` in each repo. Currently migrated: parsing-platform.
 
-Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md).
+Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md). Dev TLS (mkcert CA + cert-manager): [docs/adr-dev-tls-mkcert.md](docs/adr-dev-tls-mkcert.md).
 
 #### Lab VMs
 
@@ -97,7 +97,7 @@ Desktop VMs outside the lab run as plain KVM/libvirt domains, not VirtualBox. Ho
 
 ### Local Install
 
-Fresh OS install first (LUKS + Btrfs): [install-luks-btrfs.md](install-luks-btrfs.md). Then:
+Fresh OS install first (LUKS + Btrfs): [docs/install-luks-btrfs.md](docs/install-luks-btrfs.md). Then:
 
 ```bash
 git clone https://github.com/sergii-melnykov/linux.git
@@ -107,14 +107,15 @@ sudo bash setup.sh
 
 ### Upgrade container / K8s toolchain
 
-After initial setup, bump Docker and mise (global pinned tools from [`config/mise-global.toml`](config/mise-global.toml)):
+Docker comes from the docker-ce repo, so a system upgrade bumps it. Global tools (kubectl / Helm / Minikube …) are pinned in [`config/mise-global.toml`](config/mise-global.toml): edit the pins, then re-apply:
 
 ```bash
 cd linux/fedora
-sudo bash scripts/update-k8s-toolchain.sh
+sudo dnf upgrade -y                  # system + Docker
+sudo bash scripts/setup/10_mise.sh   # copy mise-global.toml, mise install
 ```
 
-kubectl / Helm / Minikube versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
+Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
 
 ---
 

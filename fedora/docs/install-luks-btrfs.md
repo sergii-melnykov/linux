@@ -16,7 +16,6 @@ Checklist for reinstalling OS with encryption.
 ## After login
 
 ```bash
-sudo dnf upgrade -y
 cd ~/projects/linux/fedora && sudo bash setup.sh
 ```
 
@@ -32,4 +31,4 @@ sudo btrfs subvolume list /
 - Losing the LUKS passphrase (no recovery)
 - Preview shows LVM/ext4 instead of Btrfs → back to **Automatic** on nvme0n1
 
-See [README.md](./README.md) for post-install tooling.
+See [README.md](../README.md) for post-install tooling.
