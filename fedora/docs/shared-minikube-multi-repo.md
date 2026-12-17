@@ -1,15 +1,16 @@
 # Shared Minikube platform layer (multi-repo)
 
-**Local dev only.** One Minikube cluster (`minikube`) on this laptop. Everything cluster-wide is installed **once** by `mise run cluster:ensure`; repos only deploy their own charts. No per-repo `ctlptl apply`, cert-manager, issuers or operators.
+**Local dev only.** One Minikube cluster (`minikube`) on this laptop. Everything cluster-wide is installed **once** by `mise run cluster:ensure`; repos only deploy their own charts. No per-repo cluster setup, cert-manager, issuers or operators.
 
-**Unrelated:** **Production k3s** runs on another server with its own registry. The lab VMs (`lab/`) have their own registries (Zot, Gitea Packages). Do **not** use them for Minikube/Tilt.
+**Unrelated:** **Production k3s** runs on another server with its own registry. The lab VMs (`lab/`) serve base images and packages (Zot, Verdaccio, Kellnr): the dev image builds pull from them. Dev images themselves are pushed nowhere.
 
 ## What `cluster:ensure` owns
 
 | Layer | What | Where defined |
 | ----- | ---- | ------------- |
-| Cluster + registry | Minikube (docker driver), `ctlptl-registry` on `localhost:5050` (in-cluster `ctlptl-registry:5000`) | `scripts/dev/ensure-minikube-ctlptl.sh` |
-| Docker host checks | plain-HTTP push to `:5050`; BuildKit GC keeps cache mounts 30 days (default 48 h drops the yarn/cargo caches of the dev base images). Missing setting → the script prints the `daemon.json` fix | `scripts/dev/ensure-minikube-ctlptl.sh` |
+| Cluster | Minikube (docker driver, Docker as container runtime), fixed subnet `192.168.49.0/24`. No registry: Tilt builds the dev images in the Docker of the node and the pods take them from there | `scripts/dev/ensure-minikube.sh` |
+| Lab access of the node | lab CA in `~/.minikube/certs` (the node trusts `zot.lab.local`); the lab firewall accepts the subnet above to infra-vm on tcp/443 (`lab/spec/network-security.md`). The script warns when the node does not reach `zot.lab.local` | `scripts/dev/ensure-minikube.sh`, `lab/ansible/roles/host/libvirt/files/allow-forward.sh` |
+| Disk | every run removes untagged image layers in the node and build cache above 20 GB (`NODE_BUILD_CACHE_MAX`). Tilt drops old image tags (`docker_prune_settings` in each Tiltfile). Host Docker: 20 GB build cache limit in `daemon.json` (`scripts/setup/12_docker.sh`) | `scripts/dev/ensure-minikube.sh` |
 | Addons | `ingress`, `metrics-server`, `storage-provisioner`, `default-storageclass`, ingress admission webhook CA fix | `scripts/dev/lib/minikube-addons.sh` |
 | TLS | cert-manager + **`dev-mkcert`** (mkcert CA) or **`dev-selfsigned`** fallback + trust-manager Bundle | `scripts/dev/lib/platform-*.sh` |
 | Operators | CloudNativePG (`cnpg-system`), `plugin-barman-cloud` | `scripts/dev/lib/platform-operators.sh` |
@@ -21,14 +22,16 @@ All steps are idempotent (`helm upgrade --install`, `kubectl apply`). Scripts ar
 ```bash
 mise run cluster:ensure   # after reboot or before tilt up
 mise run cluster:status
-mise run cluster:nuke     # delete cluster + registry for ALL repos (asks for confirmation)
+mise run cluster:nuke     # delete the cluster with the dev data and dev images of ALL repos (asks for confirmation)
 ```
 
-After reboot, `cluster:ensure` disconnects `ctlptl-registry` from the `minikube` Docker network if needed, starts the node, reconnects the registry.
+After reboot, `cluster:ensure` starts the node again. `mise run cluster:status` shows the disk use of the node's Docker and of the host's.
+
+A cluster made before the registry was removed runs containerd; `cluster:ensure` refuses it and asks for `cluster:nuke`.
 
 ## Using it from a repo
 
-- **Registry:** Tilt `default_registry('localhost:5050')`.
+- **Images:** no `default_registry` in the Tiltfile. Tilt sees Minikube on the Docker runtime and builds in the node's Docker; nothing is pushed or pulled.
 - **DNS (hostname):** sslip.io via `dev-sslip.sh` — not TLS.
 - **TLS:** `cert-manager.io/cluster-issuer: dev-mkcert` when mkcert is installed (`scripts/setup/26_mkcert.sh`); else `dev-selfsigned`. Do not install your own cert-manager or ClusterIssuer for local dev.
 - **Host Node (codegen, curl):** `export NODE_EXTRA_CA_CERTS="$(mkcert -CAROOT)/rootCA.pem"`.
@@ -49,8 +52,8 @@ Reference implementation: parsing-platform (`mise.toml`, repo-root `Tiltfile` �
 
 Reference implementation: `parsing-platform`. Copy the shape, not the content:
 
-- `mise.toml`: pins only repo tools (`tilt`, `node`, `yarn`, `helm` for the dev container) and tasks `up` (`depends = ["cluster:ensure"]`, then `tilt up`), `down`, `reset`, `setup`. Cluster tools (`ctlptl`, `kubectl`, `minikube`) and `cluster:*` tasks are global (`~/.config/mise/config.toml`).
-- `Tiltfile`: `default_registry('localhost:5050')`, `allow_k8s_contexts('minikube')`, sslip.io `--set` values from `dev-domains.conf`, one `docker_build` per `Dockerfile.dev` with `live_update`, `helm_resource` for infra, `k8s_yaml(helm())` for services, `local_resource` MCP bridges for the dev container.
+- `mise.toml`: pins only repo tools (`tilt`, `node`, `yarn`, `helm` for the dev container) and tasks `up` (`depends = ["cluster:ensure"]`, then `tilt up`), `down`, `reset`, `setup`. Cluster tools (`kubectl`, `minikube`) and `cluster:*` tasks are global (`~/.config/mise/config.toml`).
+- `Tiltfile`: `allow_k8s_contexts('minikube')`, sslip.io `--set` values from `dev-domains.conf`, one `docker_build` per `Dockerfile.dev` with `live_update`, `helm_resource` for infra, `k8s_yaml(helm())` for services, `local_resource` MCP bridges for the dev container.
 - `Dockerfile.dev` per workload (TypeScript + Rust): agent docs in **tool-dev-agents** — skill `app-k8s` → `references/dev-workload-images.md`; copy-paste starters in `docs/how-to/examples/dev-workload-images/`.
 - Do not install cert-manager, issuers or CNPG from the repo.
 

@@ -9,34 +9,11 @@ source "${SCRIPT_DIR}/platform-versions.env"
 # shellcheck source=lib/platform-mkcert-issuer.sh
 source "${SCRIPT_DIR}/lib/platform-mkcert-issuer.sh"
 
-DEV_REGISTRY_PORT="${DEV_REGISTRY_PORT:-5050}"
-
 if command -v minikube &>/dev/null; then
   info "minikube status:"
   minikube status 2>&1 || true
 else
   warn "minikube not in PATH"
-fi
-
-echo
-if command -v ctlptl &>/dev/null; then
-  info "ctlptl cluster:"
-  ctlptl get cluster 2>&1 || true
-  echo
-  info "ctlptl registry:"
-  ctlptl get registry 2>&1 || true
-fi
-
-echo
-if docker container inspect ctlptl-registry &>/dev/null; then
-  docker port ctlptl-registry 5000/tcp 2>/dev/null || true
-else
-  warn "ctlptl-registry not found — run cluster:ensure"
-fi
-
-if docker network inspect minikube &>/dev/null; then
-  echo
-  docker network inspect minikube -f '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{"\n"}}{{end}}' 2>/dev/null || true
 fi
 
 if command -v kubectl &>/dev/null && kubectl cluster-info &>/dev/null; then
@@ -53,4 +30,13 @@ if command -v kubectl &>/dev/null && kubectl cluster-info &>/dev/null; then
   fi
 fi
 
-info "Local dev registry: localhost:${DEV_REGISTRY_PORT} (ctlptl-registry)"
+# Where the disk goes: the Docker of the node holds the dev images and their build cache
+# (Tilt builds there), the host Docker holds the node itself and its volume.
+if minikube ssh -- true &>/dev/null; then
+  echo
+  info "Docker of the node (dev images, build cache):"
+  minikube ssh -- docker system df 2>&1 || true
+fi
+echo
+info "Docker of the host:"
+docker system df 2>&1 || true

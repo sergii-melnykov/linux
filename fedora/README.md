@@ -18,13 +18,13 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 ### Containerization & Orchestration
 
 - **Docker Engine** - Container runtime with Docker Compose plugin
-- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **yarn**, **Python**, and the shared Minikube toolchain: **ctlptl**, pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
+- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **yarn**, **Python**, and the shared Minikube toolchain: pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
 - **mkcert** - Local TLS CA for the lab (`playbooks/host/mkcert.yml`) and Minikube dev TLS (`26_mkcert.sh`)
 - **jq / yq** - JSON/YAML CLI tools for inspecting deploy artifacts and values files
 
 #### Shared local Minikube (multi-repo, Tilt)
 
-One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: **`ctlptl-registry` on `localhost:5050`** (Minikube / Tilt images), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
+One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: no image registry (Tilt builds the dev images in the Docker of the node), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
 
 Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves):
 
@@ -39,7 +39,7 @@ Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md
 
 #### Lab VMs
 
-Three Debian 12 KVM guests on the libvirt NAT network `lab` (`192.168.130.0/24`), built and configured by one Ansible run. They replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and the host Cloudflare Tunnel. **Minikube and `:5050` stay.**
+Three Debian 12 KVM guests on the libvirt NAT network `lab` (`192.168.130.0/24`), built and configured by one Ansible run. They replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and the host Cloudflare Tunnel. **Minikube stays** (its registry on `:5050` was removed later: Tilt builds in the node).
 
 | Guest | Address | Runs |
 | --- | --- | --- |
@@ -208,7 +208,6 @@ python --version
 kubectl version --client
 helm version
 tilt version
-ctlptl version
 minikube version
 mkcert -CAROOT         # should point to ~/.local/share/mkcert (not /root)
 jq --version
