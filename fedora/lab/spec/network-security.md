@@ -88,7 +88,7 @@ Everything else inbound is dropped, port 80 included.
 - IngressRoute `lab-probe` in the staging namespace of the first app in `lab_k3s_apps` is the probe of `verify.yml`. Its host is `lab-probe.192.168.130.20.sslip.io`, it carries `lab-host-only`, and it has no backend (`noop@internal`): the host gets 418, a Pod gets 403. An Ingress of a chart that names the Middleware is probed from a Pod too.
 - The Traefik Service has `externalTrafficPolicy: Local`, so Traefik sees the host address and not a node address.
 - Each app namespace has a ResourceQuota on `requests.memory`, set per namespace in `lab_k3s_quota`. A staging release cannot request the memory of prod or of the Compose apps. Memory limits have no quota: the charts set limits above the size of the guest. A LimitRange gives a request of 64Mi to a container that has none, because the quota refuses a Pod without a request. It sets no limit.
-- Accepted risk: the tokens of `ci-staging` and `ci-prod` are ServiceAccount token Secrets with no expiry. Each is limited to one namespace and reaches the API only from ci-vm as user `release`. Rotation is deleting the Secret and running the apps play, which writes the new kubeconfig under the fingerprint rule.
+- Accepted risk: the tokens of `ci-staging` and `ci-prod` are ServiceAccount token Secrets with no expiry. Each is limited to one namespace and reaches the API only from ci-vm as user `release`. Rotation is deleting the Secret and running the onboard play (`playbooks/apps/onboard.yml`), which writes the new kubeconfig under the fingerprint rule.
 
 ## ci-vm
 

@@ -1,0 +1,31 @@
+---
+# The app contract alone (spec/ci-deploy.md, k3s app deploy): after a change to
+# lab_k3s_apps, lab_k3s_quota, or ci-access.yaml.j2, and to rotate a CI token.
+#   ansible-playbook playbooks/apps/onboard.yml -K --ask-vault-pass
+# Runs the same tasks as site.yml, for every app in the list. It needs a lab that
+# site.yml has built. It deletes nothing: removing an app is by hand.
+- name: Repositories and branch protection on infra-vm
+  hosts: infra
+  become: true
+  gather_facts: false
+  roles:
+    - hostaccess
+
+- name: CI access on apps-vm
+  hosts: apps
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Namespaces, ServiceAccounts, and kubeconfig secrets
+      ansible.builtin.include_role:
+        name: k3s
+        tasks_from: ci-access.yml
+
+    - name: CI deploy access of each app
+      ansible.builtin.include_tasks: ../tasks/ci-access-checks.yml
+
+    - name: CI access checks pass
+      ansible.builtin.assert:
+        that: ci_access_failures | length == 0
+        fail_msg: "{{ ci_access_failures }}"
+        success_msg: CI accounts of {{ lab_k3s_apps | join(', ') }} ok

@@ -86,14 +86,22 @@ Migrations run forward only, as Helm hooks from the service images. A rollback r
 
 Values: `values.yaml`, then `values-<env>.yaml`, then the secret overlay from repository secrets `<ENV>_INFRA_VALUES` and `<ENV>_SERVICES_VALUES`. The overlays are set by hand in Gitea and are not in git.
 
-Enabling an app is one line in `lab_k3s_apps` (`ansible/group_vars/all`) and a run of the apps play. The repository is `lab/<app>`. The play creates, once:
+Enabling an app is one line in `lab_k3s_apps` and two in `lab_k3s_quota` (`ansible/group_vars/all/main.yml`: `<app>` and `<app>-staging`), then a run of the onboard play from `ansible/`:
+
+```sh
+ansible-playbook playbooks/apps/onboard.yml -K --ask-vault-pass
+```
+
+It runs only the app contract: role `hostaccess` on infra-vm, then `ci-access.yml` of role `k3s` and the CI access checks of `verify.yml` on apps-vm. It takes every app in the list; a repeated run changes nothing. `site.yml` runs the same tasks. A missing quota line stops the play before it changes anything. The repository is `lab/<app>`. The play creates, once:
 
 - both namespaces with Pod Security `baseline`, the NetworkPolicy, Middleware `lab-host-only`, the memory ResourceQuota, and its LimitRange;
 - ServiceAccount `ci-staging` in `<app>-staging` and `ci-prod` in `<app>`, each bound to the stock `admin` ClusterRole plus `lab-ci-cnpg` in its own namespace only;
 - repository `lab/<app>` when it is missing, and repository secrets `KUBECONFIG_STAGING` and `KUBECONFIG_PROD` with those tokens, under the fingerprint rule in [registries-auth.md](registries-auth.md);
 - pull secret `gitea` in both namespaces, from the token of Gitea user `pull`.
 
-Removing a line does not delete the namespaces. The workflows do not create namespaces, cluster-scoped objects, or the pull secret. `registries.yaml` has no auth for `git.lab.local`, so the pull secret is per namespace.
+The same play applies a changed quota or a changed `ci-access.yaml.j2`.
+
+Removing a line does not delete the namespaces, the repository, or its secrets. To remove an app, delete its lines in `lab_k3s_apps` and `lab_k3s_quota`, then on apps-vm run `sudo k3s kubectl delete namespace <app> <app>-staging`. This deletes its CloudNativePG data. The workflows do not create namespaces, cluster-scoped objects, or the pull secret. `registries.yaml` has no auth for `git.lab.local`, so the pull secret is per namespace.
 
 There is no per-app Ansible role and no Cloudflare API call from CI. The next app copies this split. Minikube is not this staging environment.
 
