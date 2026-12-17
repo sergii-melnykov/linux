@@ -13,7 +13,7 @@ flowchart TB
     lan[Home LAN]
 
     subgraph host["Fedora 44 host - 192.168.130.1"]
-        dev["git / pnpm / cargo / docker / helm"]
+        dev["git / yarn / cargo / docker / helm"]
         ansible["ansible-playbook site.yml"]
         guard["nft lab_guard + /etc/hosts + mkcert CA"]
         melnykov["melnykov VM - never touched"]

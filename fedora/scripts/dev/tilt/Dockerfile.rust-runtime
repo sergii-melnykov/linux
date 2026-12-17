@@ -1,0 +1,61 @@
+# Dev image of every Rust service: a runtime system, the binaries built on the host and the
+# files the service reads at run time. One file for all repositories on this host
+# (rust_workloads() in ./Tiltfile).
+#
+# Built by Tilt only. Resource `rust-build` compiles the workspace on the host
+# (`cargo build --workspace --bins`) and stages each service in .dev-bin/<service>/ (bin/ and
+# app/); the module narrows the build context to that directory. live_update copies a
+# rebuilt binary into the running pod and `dev-run` (below) starts the process again.
+#
+# The binaries are linked on the host, so the glibc here must not be older than the glibc of
+# the host: a binary that uses a newer symbol does not start (`version GLIBC_2.43 not found`).
+# Debian testing keeps up with Fedora closely enough; stable does not (trixie has 2.41, and a
+# binary built on Fedora 44 can need 2.43). It is not the image of the release build, which
+# compiles in a container of its own.
+ARG RUNTIME_IMAGE=zot.lab.local/docker/library/debian:forky-slim
+FROM ${RUNTIME_IMAGE}
+
+# Packages a service needs at run time on top of the common ones, space-separated.
+ARG RUNTIME_PACKAGES=""
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates ${RUNTIME_PACKAGES} \
+    && rm -rf /var/lib/apt/lists/*
+
+# Starts the service and starts it again when live_update has replaced a file of the image
+# (the module sends SIGHUP to PID 1 after the sync). A service that exits by itself takes
+# the container down with its exit code, as it would without this script.
+# It is the image's own CMD, not a Tilt entrypoint override, so a `command:` in the chart
+# (the migration jobs) still wins.
+COPY --chmod=755 <<'EOF' /usr/local/bin/dev-run
+#!/bin/sh
+child=
+reload=0
+trap 'reload=1; kill -TERM "$child" 2>/dev/null' HUP
+trap 'kill -TERM "$child" 2>/dev/null' TERM INT
+while :; do
+  reload=0
+  "$@" &
+  child=$!
+  while :; do
+    wait "$child"
+    code=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  [ "$reload" = 1 ] || exit "$code"
+done
+EOF
+
+# Same paths as the release images: binaries in /usr/local/bin (the Helm migration jobs call
+# /usr/local/bin/<name>), run-time files in /app, which is the working directory.
+ARG SERVICE
+ARG MAIN_BIN
+RUN ln -s "/usr/local/bin/${MAIN_BIN}" /usr/local/bin/app-entrypoint
+WORKDIR /app
+COPY .dev-bin/${SERVICE}/bin/ /usr/local/bin/
+COPY .dev-bin/${SERVICE}/app/ /app/
+
+ENV PORT=8000
+ENV RUST_BACKTRACE=1
+
+EXPOSE 8000
+CMD ["dev-run", "app-entrypoint"]

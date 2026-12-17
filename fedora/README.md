@@ -12,21 +12,23 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 ### Development Tools
 
 - **Git** - Version control with user configuration
-- **Node.js / Python** - Via **mise** (Node LTS, pnpm, yarn, Python 3.14); see `config/mise-global.toml` and `10_mise.sh`
+- **Node.js / Python** - Via **mise** (Node LTS, yarn, Python 3.14); see `config/mise-global.toml` and `10_mise.sh`
 - **VS Code** - Microsoft's code editor
 
 ### Containerization & Orchestration
 
 - **Docker Engine** - Container runtime with Docker Compose plugin
-- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **pnpm**, **yarn**, **Python**, and the shared Minikube toolchain: **ctlptl**, pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
+- **mise** - Tool versions and tasks; global config installs **Node.js LTS**, **yarn**, **Python**, and the shared Minikube toolchain: pinned **kubectl** / **Helm** / **Minikube**. Repo pins (**Tilt**, Node, Yarn, Helm for the dev container) live in each repo's `mise.toml` (see [parsing-platform `mise.toml`](https://github.com/sergii-melnykov/parsing-platform/blob/main/mise.toml)) and override the global defaults inside the repo; do not duplicate them here
 - **mkcert** - Local TLS CA for the lab (`playbooks/host/mkcert.yml`) and Minikube dev TLS (`26_mkcert.sh`)
 - **jq / yq** - JSON/YAML CLI tools for inspecting deploy artifacts and values files
 
 #### Shared local Minikube (multi-repo, Tilt)
 
-One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: **`ctlptl-registry` on `localhost:5050`** (Minikube / Tilt images), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
+One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: no image registry (Tilt builds the dev images in the Docker of the node), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
 
-Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves):
+Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves). `scripts/dev/tilt/` is the Tilt module the Tiltfile of every repo loads: shared settings, the dev image builds (Node base, Rust compiled on the host), sslip.io names and MCP bridges — see [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md).
+
+Cluster tasks:
 
 ```bash
 mise run cluster:ensure   # after reboot or before tilt up
@@ -35,11 +37,11 @@ mise run cluster:status
 
 Per-repo: `mise run cluster:ensure` once, then `mise run up` / `tilt up` in each repo. Currently migrated: parsing-platform.
 
-Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md).
+Details: [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md). Dev TLS (mkcert CA + cert-manager): [docs/adr-dev-tls-mkcert.md](docs/adr-dev-tls-mkcert.md).
 
 #### Lab VMs
 
-Three Debian 12 KVM guests on the libvirt NAT network `lab` (`192.168.130.0/24`), built and configured by one Ansible run. They replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and the host Cloudflare Tunnel. **Minikube and `:5050` stay.**
+Three Debian 12 KVM guests on the libvirt NAT network `lab` (`192.168.130.0/24`), built and configured by one Ansible run. They replaced the former host k3s, hostkit, `docker-registry` on `:5000`, and the host Cloudflare Tunnel. **Minikube stays** (its registry on `:5050` was removed later: Tilt builds in the node).
 
 | Guest | Address | Runs |
 | --- | --- | --- |
@@ -95,7 +97,7 @@ Desktop VMs outside the lab run as plain KVM/libvirt domains, not VirtualBox. Ho
 
 ### Local Install
 
-Fresh OS install first (LUKS + Btrfs): [install-luks-btrfs.md](install-luks-btrfs.md). Then:
+Fresh OS install first (LUKS + Btrfs): [docs/install-luks-btrfs.md](docs/install-luks-btrfs.md). Then:
 
 ```bash
 git clone https://github.com/sergii-melnykov/linux.git
@@ -105,14 +107,15 @@ sudo bash setup.sh
 
 ### Upgrade container / K8s toolchain
 
-After initial setup, bump Docker and mise (global pinned tools from [`config/mise-global.toml`](config/mise-global.toml)):
+Docker comes from the docker-ce repo, so a system upgrade bumps it. Global tools (kubectl / Helm / Minikube …) are pinned in [`config/mise-global.toml`](config/mise-global.toml): edit the pins, then re-apply:
 
 ```bash
 cd linux/fedora
-sudo bash scripts/update-k8s-toolchain.sh
+sudo dnf upgrade -y                  # system + Docker
+sudo bash scripts/setup/10_mise.sh   # copy mise-global.toml, mise install
 ```
 
-kubectl / Helm / Minikube versions change by editing [`config/mise-global.toml`](config/mise-global.toml), then re-running the updater (or `mise install` in a user shell). Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
+Minikube keeps its existing cluster Kubernetes version until you recreate the profile (`minikube delete && minikube start`).
 
 ---
 
@@ -127,7 +130,7 @@ The scripts in `scripts/setup/` run in numerical order (00-31, skipping retired 
 5. **06_vscode.sh** - Code editor
 6. **07_ssh.sh** - SSH setup
 7. **09_chrome.sh** - Web browser
-8. **10_mise.sh** - mise + Node LTS / pnpm / yarn / Python and global K8s tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
+8. **10_mise.sh** - mise + Node LTS / yarn / Python and global K8s tools; copies [`config/mise-global.toml`](config/mise-global.toml) to `~/.config/mise/config.toml` and links `~/.local/share/fedora-dev` to `scripts/dev`
 9. **12_docker.sh** - Container runtime
 10. **15_gnome_extensions.sh** - Desktop extensions
 11. **16_viber.sh** - Messaging app
@@ -203,13 +206,11 @@ docker run hello-world
 # mise tools
 mise --version
 node --version
-pnpm --version
 yarn --version
 python --version
 kubectl version --client
 helm version
 tilt version
-ctlptl version
 minikube version
 mkcert -CAROOT         # should point to ~/.local/share/mkcert (not /root)
 jq --version

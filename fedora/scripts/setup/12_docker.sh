@@ -32,6 +32,22 @@ dnf install -y docker-ce \
                docker-buildx-plugin \
                docker-compose-plugin
 
+# Build cache limit: one rule, at most 20 GB of any cache. The default lets BuildKit keep
+# a share of the disk, which is hundreds of GB on a large one. Merged into daemon.json:
+# other tools (nvidia-ctk) keep their own keys there.
+echo "Setting the Docker build cache limit..."
+mkdir -p /etc/docker
+python3 - <<'PY'
+import json, pathlib
+p = pathlib.Path("/etc/docker/daemon.json")
+data = json.loads(p.read_text()) if p.exists() and p.read_text().strip() else {}
+data.setdefault("builder", {})["gc"] = {
+    "enabled": True,
+    "policy": [{"reservedSpace": "20GB", "all": True}],
+}
+p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+
 # Start and enable Docker service
 echo "Starting Docker service..."
 systemctl start docker

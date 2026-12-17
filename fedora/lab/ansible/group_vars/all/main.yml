@@ -16,14 +16,17 @@ lab_k3s_apps:
 # plus 30 percent; prod starts with the same number. app-skeleton and seo-platform
 # have no prod release on this guest (SPEC.md, Out of scope): 256Mi makes a deploy
 # there fail at once instead of starving the node. seo-platform-staging is its
-# chart's requests (about 2.0Gi) plus 30 percent, rounded up.
+# chart's requests (about 2.0Gi) plus 30 percent, rounded up, raised to 3500Mi on
+# 2026-12-17 so that a rolling update of all seven Node Deployments at once fits.
+# parsing-platform-staging is raised to 3700Mi on the same day for the same
+# reason: its ten Deployments roll at once.
 lab_k3s_quota:
   parsing-platform: 3000Mi
-  parsing-platform-staging: 3000Mi
+  parsing-platform-staging: 3700Mi
   app-skeleton: 256Mi
   app-skeleton-staging: 5000Mi
   seo-platform: 256Mi
-  seo-platform-staging: 3000Mi
+  seo-platform-staging: 3500Mi
 lab_cnpg_chart_version: 0.29.1
 # Values from the ansible-vault file group_vars/all/vault.yml.
 lab_tunnel_token: "{{ vault_tunnel_token }}"

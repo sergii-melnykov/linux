@@ -36,7 +36,7 @@ Three Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), st
 2. **One run.** On a Fedora host with `ansible-core`, one command brings the lab from nothing to a green verify:
    `ansible-playbook playbooks/site.yml -K --ask-vault-pass`. Up to that point a person runs nothing else: no shell script, no file copied to a guest by hand. A green verify means the platform is up, not that the apps are deployed: the steps a person does after it are in [After the first run](#after-the-first-run).
 3. **Safe to repeat.** A second run of `site.yml` changes nothing, rotates no password or token, and stops nothing on the host.
-4. **Minikube stays.** Minikube, mise, Tilt, and `ctlptl-registry` on port 5050 are not changed. Host Docker keeps working.
+4. **Minikube stays.** Minikube, mise, and Tilt are not changed. Host Docker keeps working. (The dev registry on port 5050 is gone since: the Minikube node builds the dev images and reaches infra-vm on tcp/443, see `spec/network-security.md`.)
 5. **The lab cannot reach the home LAN.** Guests reach the internet and each other on the ports listed in [spec/network-security.md](spec/network-security.md), and nothing else.
 
 ## Acceptance
@@ -59,7 +59,7 @@ Three Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), st
 
 After the infra play, with no further step:
 
-- On the host, `git`, `pnpm`, `cargo`, `docker`, and `helm` talk to the lab without a second login.
+- On the host, `git`, `yarn`, `cargo`, `docker`, and `helm` talk to the lab without a second login.
 - The organization secrets exist.
 - apps-vm pulls OCI images from Zot and Gitea Packages. It has no npm or Cargo client config.
 
@@ -107,7 +107,7 @@ On a lab built from nothing, Gitea holds no code and no image. `site.yml` is gre
 ## Out of scope
 
 - `melnykov`, in any form.
-- Changes to Minikube, mise, Tilt, or `ctlptl-registry` on port 5050.
+- Changes to Minikube, mise, or Tilt.
 - Moving the lab to other hardware. Variables for the subnet, addresses, or domain.
 - Backup of any guest or app, to R2 or anywhere else.
 - A third guest for public apps.

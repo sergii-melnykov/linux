@@ -1,0 +1,38 @@
+# Dev base of every Node Dockerfile.dev of a repository: the workspace dependencies,
+# installed once. One file for all repositories on this host (node_base() in ./Tiltfile).
+#
+# Built by Tilt only. The module narrows the build context with `only=` to yarn.lock and the
+# package.json of the root and of each workspace, so `COPY . .` brings exactly those files.
+ARG NODE_IMAGE=zot.lab.local/docker/library/node:26.13.1-bookworm-slim
+FROM ${NODE_IMAGE}
+WORKDIR /app
+
+# What a Debian slim image lacks: openssl for the Prisma engines, procps (`ps`) for
+# `nest start --watch`, which uses it to stop the process it restarts. An Alpine image has
+# both and no apt-get.
+RUN if command -v apt-get >/dev/null; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends ca-certificates openssl procps \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# npm.lab.local (Verdaccio) is the registry yarn.lock names. Build secret `labca` is the CA
+# bundle with the lab CA; the module passes it and maps npm.lab.local to its address.
+RUN --mount=type=secret,id=labca,target=/tmp/lab-ca.crt \
+    npm install -g yarn@1.22.22 --registry=https://npm.lab.local/ --cafile=/tmp/lab-ca.crt
+
+COPY . .
+
+# No pod opens a browser: without this, a dependency of the docs tooling downloads Chrome
+# (about 320 MB) into the image.
+ENV PUPPETEER_SKIP_DOWNLOAD=1
+
+# No yarn cache is kept: Verdaccio runs on this host's lab VM and serves a tarball as fast as
+# a cache would, and the cache in the image would only make it larger.
+# lab-build-lock holds no data; it makes the installs of all repositories on this host run
+# one at a time (a docker build step cannot take the host lock the cargo builds use).
+RUN --mount=type=cache,id=lab-build-lock,target=/run/lab-build-lock,sharing=locked \
+    --mount=type=secret,id=labca,target=/tmp/lab-ca.crt \
+    NODE_EXTRA_CA_CERTS=/tmp/lab-ca.crt \
+    yarn install --frozen-lockfile \
+    && yarn cache clean

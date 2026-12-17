@@ -9,7 +9,11 @@ ensure_minikube_addon() {
     return 1
   fi
 
-  if minikube addons list 2>/dev/null | grep -qE "${addon}.*enabled"; then
+  # Read the list first: under pipefail, `minikube ... | grep -q` fails when grep exits at
+  # the first match, and the addon was enabled again.
+  local addons
+  addons="$(minikube addons list 2>/dev/null || true)"
+  if grep -qE "${addon}.*enabled" <<<"${addons}"; then
     success "${addon} addon is already enabled."
     return 0
   fi
@@ -27,8 +31,9 @@ ensure_minikube_addons() {
 }
 
 has_default_storage_class() {
-  kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null \
-    | grep -qx "true"
+  local flags
+  flags="$(kubectl get storageclass -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null || true)"
+  grep -qx "true" <<<"${flags}"
 }
 
 # Fallback when the storage-provisioner addon leaves no default StorageClass.

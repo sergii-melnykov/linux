@@ -32,6 +32,8 @@ Applies to traffic that enters the host from `virbr-lab`.
 | lab | the host itself | accept DNS and DHCP only |
 | host | lab | accept |
 | `docker0` (devcontainers) | lab | accept |
+| Minikube node and its pods (`192.168.49.0/24`) | infra-vm `192.168.130.10`, tcp/443 | accept (dev images are built in the node and pull from zot, npm, cargo) |
+| Minikube node and its pods | the rest of the lab | reject |
 
 `lab-allow-forward.sh` owns the FORWARD part and stays idempotent. The libvirt hook and unit `lab-forward.service` re-apply it. `melnykov` uses user-mode NAT and is not on this path.
 

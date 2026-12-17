@@ -28,10 +28,23 @@ add_forward -o "${BRIDGE}" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 # libvirt recreates that table when the network starts, so the libvirt network hook
 # (libvirt-network-hook.sh) runs this script again on every start. -C-style check keeps it idempotent.
 LAB_NET=192.168.130.0/24
-if nft list chain ip libvirt_network guest_input >/dev/null 2>&1; then
-  if ! nft list chain ip libvirt_network guest_input | grep -q "iifname \"docker0\" oifname \"${BRIDGE}\""; then
+LAB_INFRA=192.168.130.10
+MINIKUBE_NET=192.168.49.0/24
+# The chain is read into a variable first: under pipefail, `nft ... | grep -q` fails when
+# grep exits at the first match and nft gets SIGPIPE, and the rule was added again each run.
+if guest_input="$(nft list chain ip libvirt_network guest_input 2>/dev/null)"; then
+  if ! grep -q "iifname \"docker0\" oifname \"${BRIDGE}\"" <<<"${guest_input}"; then
     nft insert rule ip libvirt_network guest_input \
       iifname docker0 oifname "${BRIDGE}" ip daddr "${LAB_NET}" accept
+  fi
+  # The Minikube node builds the dev images in its own Docker and pulls base images and
+  # packages from the infra guest (zot, npm, cargo, git: all HTTPS on one address). Only
+  # that is opened. The match is the subnet of the Minikube Docker network, which
+  # scripts/dev/ensure-minikube.sh pins: its bridge is br-<id> and changes when the
+  # network is created again. Pods leave the node with its address, so they get the same.
+  if ! grep -q "ip saddr ${MINIKUBE_NET} oifname \"${BRIDGE}\"" <<<"${guest_input}"; then
+    nft insert rule ip libvirt_network guest_input \
+      ip saddr "${MINIKUBE_NET}" oifname "${BRIDGE}" ip daddr "${LAB_INFRA}" tcp dport 443 accept
   fi
 fi
 # Lab isolation (spec/network-security.md, host firewall). A drop in any nftables
