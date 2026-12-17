@@ -1,0 +1,285 @@
+# Shared Tilt module of the repositories that develop on the shared Minikube of this host.
+#
+# A repository loads it by its installed path (load() takes a literal, so load_dynamic):
+#
+#   dev = load_dynamic(os.getenv('HOME') + '/.local/share/fedora-dev/tilt/Tiltfile')
+#   dev['settings']()
+#   domains = dev['domains']('parsing', {'customer': 'app', 'admin': 'admin'})
+#
+# The functions run in the repository that calls them: relative paths are paths of that
+# repository. The Dockerfiles beside this file are passed by absolute path.
+
+_DIR = os.path.dirname(os.path.abspath(__file__))
+_SCRIPTS_DIR = os.path.dirname(_DIR)
+
+K8S_MCP_VERSION = '0.1.3'
+SUPERGATEWAY_VERSION = '4.3.0'
+TILT_MCP_VERSION = '0.1.0'
+TILT_MCP_BUN_VERSION = '1.4.5'
+
+HELM_WAIT_FLAGS = ['--wait', '--timeout=900s', '--create-namespace']
+
+def settings():
+    """Settings every repository shares. Call once, before any resource."""
+    allow_k8s_contexts('minikube')
+
+    # One image build or deploy at a time: several at once load every core of the laptop.
+    update_settings(max_parallel_updates=1, k8s_upsert_timeout_secs=300)
+
+    # Keep one image per name; Tilt removes the older ones.
+    docker_prune_settings(keep_recent=1)
+
+def helm_flags(*values_files):
+    flags = list(HELM_WAIT_FLAGS)
+    for vf in values_files:
+        flags.append('--values=' + vf)
+    return flags
+
+def helm_set_escape(s):
+    """Helm 4 --set treats a comma as a separator: escape the commas of a string value."""
+    return str(s).replace(',', '\\,')
+
+def domains(key, names):
+    """sslip.io host names of a repository on the shared ingress.
+
+    key: prefix of the repository in dev-domains.conf ('parsing', 'app', 'seo').
+    names: {name used in the Tiltfile: role in the host name}, e.g. {'customer': 'app'}.
+    Returns {name: host name}.
+    """
+    lines = [
+        'set -euo pipefail',
+        'source "%s/lib/dev-sslip.sh"' % _SCRIPTS_DIR,
+        'ip="$(dev_ingress_ip)"',
+        'base="$(dev_sslip_base "$ip")"',
+    ]
+    for name, role in names.items():
+        lines.append('echo "%s=$(dev_sslip_fqdn "%s" "%s" "$base")"' % (name, key, role))
+    out = str(local(['bash', '-c', '\n'.join(lines)], quiet=True))
+    result = {}
+    for line in out.strip().split('\n'):
+        parts = line.split('=', 1)
+        if len(parts) == 2:
+            result[parts[0]] = parts[1]
+    for name in names:
+        if name not in result:
+            fail('dev-sslip.sh returned no host name for "%s" (key "%s")' % (name, key))
+    return result
+
+# The lab VMs serve the base images and the packages (zot, npm, cargo: lab/ in linux/fedora).
+# A build gets the lab CA as secret `labca`, and the address this host resolves for a lab
+# name, because the DNS of the build container does not know it.
+def lab_secrets():
+    return ['id=labca,src=' + os.getenv('LAB_CA', '/etc/ssl/certs/ca-certificates.crt')]
+
+def lab_extra_hosts(*hosts):
+    result = []
+    for host in hosts:
+        ip = str(local("getent hosts %s | awk '{print $1; exit}'" % host, quiet=True, echo_off=True)).strip()
+        if ip:
+            result.append(host + ':' + ip)
+        else:
+            print('WARN: %s does not resolve on this host; the dev base image will fail to fetch packages' % host)
+    return result
+
+# Dev images. Every docker_build narrows its context with only=: Tilt rebuilds an image when
+# a file of its context changes and no sync rule matches it, so with the whole repository as
+# context one edit would rebuild every image.
+
+def node_base(image, workspaces, node_image = ''):
+    """Base image of the Node dev images: `yarn install` of all workspaces
+    (Dockerfile.node-base here).
+
+    image: name of the base image, different in every repository ('parsing-dev-node-base').
+           All repositories build in the one Docker of the node, and the image prune of a
+           Tiltfile keeps the newest image of each name it builds and removes the older ones.
+           A workload image is protected by its container; a base image has none, so with a
+           shared name the prune of one repository would remove the base of another.
+    workspaces: every workspace of the root package.json. `yarn install --frozen-lockfile`
+    fails when one is missing.
+    node_image: base image; the default is in the Dockerfile.
+    """
+    build_args = {}
+    if node_image:
+        build_args['NODE_IMAGE'] = node_image
+    docker_build(
+        image,
+        '.',
+        dockerfile=_DIR + '/Dockerfile.node-base',
+        only=['package.json', 'yarn.lock'] + [w + '/package.json' for w in workspaces],
+        build_args=build_args,
+        secret=lab_secrets(),
+        extra_hosts=lab_extra_hosts('npm.lab.local'),
+    )
+
+# A manifest inside a synced directory would be synced into the pod like a source file.
+# fall_back_on makes its change rebuild the image instead; the manifest is also in the
+# context of the base image, so the dependencies are installed again.
+def _package_manifests(dirs):
+    return [d + '/package.json' for d in dirs if os.path.exists(d + '/package.json')]
+
+def node_workloads(builds, root_context):
+    """Node dev images. The pod runs `yarn dev` on the sources Tilt syncs into /app.
+
+    builds: list of (image, Dockerfile.dev, directories synced into the pod, other paths the
+            Dockerfile copies). Each Dockerfile.dev starts FROM the image of node_base().
+    root_context: root files every Dockerfile.dev copies (tsconfig.json, ...).
+    Returns the image names.
+    """
+    names = []
+    for build in builds:
+        name, dockerfile, sync_dirs, extra = build[0], build[1], build[2], build[3]
+        rules = [fall_back_on(root_context + [dockerfile] + _package_manifests(sync_dirs))]
+        for d in sync_dirs:
+            rules.append(sync(d, '/app/' + d))
+        docker_build(
+            name,
+            '.',
+            dockerfile=dockerfile,
+            only=root_context + sync_dirs + extra,
+            live_update=rules,
+        )
+        names.append(name)
+    return names
+
+def _bin_pair(b):
+    # 'name' or (name in target/debug, name in the image)
+    if type(b) == 'string':
+        return b, b
+    return b[0], b[1]
+
+def rust_workloads(services, sources, runtime_image = ''):
+    """Rust dev images. Nothing is compiled in an image or a pod.
+
+    Resource `rust-build` compiles the workspace on the host into target/, the directory
+    `cargo test` and the editor use, so a crate is compiled once. with-build-lock.sh lets the
+    builds of all repositories on this host take turns. The images (Dockerfile.rust-runtime
+    here) hold a runtime system, the binaries and the files the service reads at run time.
+
+    services: {image: spec}. Keys of a spec:
+      bins      binaries of the image; the first one is the process of the pod. An item is a
+                name, or (name in target/debug, name in the image). They land in
+                /usr/local/bin.
+      packages  optional: Debian packages the service needs at run time, space separated.
+      assets    optional: {directory under /app: directory of the repository}. /app is the
+                working directory of the process.
+    sources: everything cargo reads. A change starts one build of the whole workspace.
+    runtime_image: base image; the default is in the Dockerfile. Its glibc must not be older
+                   than the glibc of this host, which links the binaries.
+    Returns struct(images=[...], resource_deps=[...]): give resource_deps to the k8s_resource
+    of each Rust image, so the binaries exist before its first build.
+    """
+    # A binary is copied to .dev-bin/<image>/bin only when it changed: Tilt then updates the
+    # pods of the changed services and leaves the others alone. The copy goes through a
+    # temporary file so that Tilt never syncs a half-written binary.
+    build = [
+        'set -eu',
+        '"%s/with-build-lock.sh" cargo build --workspace --bins' % _SCRIPTS_DIR,
+        'mkdir -p .dev-bin/.tmp',
+    ]
+    stage = ['set -eu']
+    asset_dirs = []
+    for image, spec in services.items():
+        build.append('mkdir -p .dev-bin/%s/bin .dev-bin/%s/app' % (image, image))
+        for b in spec['bins']:
+            src_name, dst_name = _bin_pair(b)
+            src = 'target/debug/' + src_name
+            dst = '.dev-bin/%s/bin/%s' % (image, dst_name)
+            tmp = '.dev-bin/.tmp/' + dst_name
+            build.append(
+                'cmp -s %s %s || { cp --reflink=auto %s %s && mv -f %s %s; }' % (src, dst, src, tmp, tmp, dst),
+            )
+        for name, src in spec.get('assets', {}).items():
+            dst = '.dev-bin/%s/app/%s' % (image, name)
+            asset_dirs.append(src)
+            stage.append('mkdir -p .dev-bin/%s/app' % image)
+            stage.append(
+                'diff -rq %s %s >/dev/null 2>&1 || { rm -rf %s && cp -r --reflink=auto %s %s; }' % (src, dst, dst, src, dst),
+            )
+
+    resource_deps = ['rust-build']
+    local_resource(
+        'rust-build',
+        cmd=['bash', '-c', '\n'.join(build)],
+        deps=sources,
+        ignore=['**/*.md', '**/Dockerfile*'],
+        labels=['services'],
+    )
+    if asset_dirs:
+        local_resource(
+            'rust-assets',
+            cmd=['bash', '-c', '\n'.join(stage)],
+            deps=asset_dirs,
+            labels=['services'],
+        )
+        resource_deps.append('rust-assets')
+
+    # After a sync, SIGHUP makes dev-run (PID 1 of the image) start the service again.
+    # No `entrypoint=` here: Tilt would put it into every container of the image, and a
+    # migration Job must keep the `command:` its chart gives it.
+    images = []
+    for image, spec in services.items():
+        main_src, main_dst = _bin_pair(spec['bins'][0])
+        build_args = {
+            'SERVICE': image,
+            'MAIN_BIN': main_dst,
+            'RUNTIME_PACKAGES': spec.get('packages', ''),
+        }
+        if runtime_image:
+            build_args['RUNTIME_IMAGE'] = runtime_image
+        docker_build(
+            image,
+            '.',
+            dockerfile=_DIR + '/Dockerfile.rust-runtime',
+            only=['.dev-bin/' + image],
+            build_args=build_args,
+            live_update=[
+                sync('.dev-bin/%s/bin' % image, '/usr/local/bin'),
+                sync('.dev-bin/%s/app' % image, '/app'),
+                run('kill -HUP 1'),
+            ],
+        )
+        images.append(image)
+    return struct(images=images, resource_deps=resource_deps)
+
+def mcp_bridges(conf_name, k8s_port, tilt_port, session_port):
+    """Resources k8s-mcp and tilt-mcp: MCP servers a devcontainer reaches over docker0.
+
+    conf_name: directory under ~/.config that holds the read-only kubeconfig (the repository
+               name). The ports differ per repository so that several can run at once.
+    """
+    bind = str(local(
+        "docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || echo 172.17.0.1",
+        quiet=True,
+    )).strip()
+    conf = os.getenv('HOME', '') + '/.config/' + conf_name + '/k8s-mcp'
+    write_config = _DIR + '/k8s-mcp-write-config.sh'
+
+    tilt_mcp_stdio = (
+        'bash -lc \'cd "' + os.getcwd() + '" && export TILT_HOST=127.0.0.1 TILT_PORT=' + session_port +
+        ' && mise exec -- npx -y -p "bun@' + TILT_MCP_BUN_VERSION + '" -p "@0xbigboss/tilt-mcp@' + TILT_MCP_VERSION +
+        '" tilt-mcp\''
+    )
+    tilt_mcp_serve = (
+        'npx -y supergateway@' + SUPERGATEWAY_VERSION +
+        ' --stdio "' + tilt_mcp_stdio + '"' +
+        ' --outputTransport streamableHttp' +
+        ' --port ' + tilt_port +
+        ' --host ' + bind +
+        ' --streamableHttpPath /mcp' +
+        ' --healthEndpoint /healthz' +
+        ' --logLevel none'
+    )
+
+    local_resource(
+        'k8s-mcp',
+        cmd=['bash', write_config, conf, bind, k8s_port],
+        serve_cmd='npx -y kubernetes-mcp-server@' + K8S_MCP_VERSION + ' --config ' + conf + '/config.toml',
+        deps=['Tiltfile', write_config],
+        labels=['mcp'],
+    )
+    local_resource(
+        'tilt-mcp',
+        serve_cmd=tilt_mcp_serve,
+        deps=['Tiltfile'],
+        labels=['mcp'],
+    )

@@ -26,7 +26,9 @@ A complete, modular automated setup for Fedora workstations. This setup includes
 
 One **Minikube** cluster (`minikube`) on this machine, with a shared platform layer installed once by `mise run cluster:ensure`: no image registry (Tilt builds the dev images in the Docker of the node), ingress / metrics-server / storage addons, **cert-manager** with ClusterIssuer **`dev-selfsigned`**, **CloudNativePG** + **barman-cloud** operators, and a shared **sslip.io** hostname helper with a prefix registry (`dev-domains.conf`). **Prod k3s** is on another server with its own registry — unrelated to :5050. Repos must not run `ctlptl apply` or install these themselves.
 
-Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves):
+Scripts in `scripts/dev/`; `~/.local/share/fedora-dev` is a symlink to that directory, created by **`10_mise.sh`** (edits apply immediately; re-run `10_mise.sh` or `ln -sfn` only if the repo moves). `scripts/dev/tilt/` is the Tilt module the Tiltfile of every repo loads: shared settings, the dev image builds (Node base, Rust compiled on the host), sslip.io names and MCP bridges — see [docs/shared-minikube-multi-repo.md](docs/shared-minikube-multi-repo.md).
+
+Cluster tasks:
 
 ```bash
 mise run cluster:ensure   # after reboot or before tilt up
