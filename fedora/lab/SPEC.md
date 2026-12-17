@@ -26,7 +26,7 @@ Three Debian 12 guests under libvirt, NAT network `lab` (`192.168.130.0/24`), st
 
 - **infra-vm** (`192.168.130.10`, 4 vCPU, 8 GiB, 150 GiB): Caddy, Gitea + PostgreSQL, Verdaccio, Kellnr, Zot, and the Squid egress proxy of ci-vm.
 - **apps-vm** (`192.168.130.20`, 6 vCPU, 12 GiB, 80 GiB): single-node k3s with stock Traefik, Docker Compose for `nadom` and `notebook`, `cloudflared`.
-- **ci-vm** (`192.168.130.30`, 6 vCPU, 8 GiB, 150 GiB): two rootless Gitea Act Runners (`lab-check`, `lab-release`) and rootless BuildKit. It holds no service data.
+- **ci-vm** (`192.168.130.30`, 6 vCPU, 8 GiB, 200 GiB): two rootless Gitea Act Runners (`lab-check`, `lab-release`) and rootless BuildKit. It holds no service data.
 
 `nadom`, `notebook`, and some staging apps are public through Cloudflare Tunnel. Everything else is reachable only from the host.
 
