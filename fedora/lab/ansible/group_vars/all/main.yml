@@ -6,6 +6,7 @@ lab_tls_dir: "{{ lookup('env', 'HOME') }}/.local/share/lab/tls"
 # Pod Security baseline, a NetworkPolicy, ServiceAccounts ci-staging and ci-prod,
 # pull secret gitea, repository lab/<app> when missing, and repository secrets
 # KUBECONFIG_STAGING and KUBECONFIG_PROD. Removing a name deletes nothing.
+# After a change: ansible-playbook playbooks/apps/onboard.yml -K --ask-vault-pass
 lab_k3s_apps:
   - parsing-platform
   - app-skeleton

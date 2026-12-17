@@ -314,62 +314,14 @@
       register: public_check
       failed_when: false
 
-    - name: CI ServiceAccounts of each app
-      ansible.builtin.command:
-        argv:
-          - /usr/local/bin/k3s
-          - kubectl
-          - --namespace
-          - "{{ item.0 ~ item.1.suffix }}"
-          - get
-          - serviceaccount
-          - "{{ item.1.sa }}"
-          - -o
-          - name
-      loop: "{{ lab_k3s_apps | product([{'suffix': '-staging', 'sa': 'ci-staging'}, {'suffix': '', 'sa': 'ci-prod'}]) | list }}"
-      loop_control:
-        label: "{{ item.0 ~ item.1.suffix }}/{{ item.1.sa }}"
-      register: ci_accounts
-      changed_when: false
-      failed_when: false
-
-    # Impersonation tests the RBAC the token carries without reading the token.
-    # The staging namespace is the control: there ci-staging must be allowed.
-    - name: Can ci-staging read secrets in staging and in prod
-      ansible.builtin.command:
-        argv:
-          - /usr/local/bin/k3s
-          - kubectl
-          - auth
-          - can-i
-          - get
-          - secrets
-          - --namespace
-          - "{{ item.0 ~ item.1 }}"
-          - --as
-          - system:serviceaccount:{{ item.0 }}-staging:ci-staging
-      loop: "{{ lab_k3s_apps | product(['-staging', '']) | list }}"
-      loop_control:
-        label: "{{ item.0 ~ item.1 }}"
-      register: ci_staging_can
-      changed_when: false
-      failed_when: false
+    - name: CI deploy access of each app
+      ansible.builtin.include_tasks: tasks/ci-access-checks.yml
 
     - name: apps-vm failures
       ansible.builtin.set_fact:
         apps_failures: >-
           {%- set out = [] -%}
-          {%- for r in ci_accounts.results -%}
-          {%-   if r.rc != 0 -%}
-          {%-     set _ = out.append('no ServiceAccount ' ~ r.item.0 ~ r.item.1.suffix ~ '/' ~ r.item.1.sa ~ ': ' ~ r.stderr) -%}
-          {%-   endif -%}
-          {%- endfor -%}
-          {%- for r in ci_staging_can.results -%}
-          {%-   set want = 'yes' if r.item.1 == '-staging' else 'no' -%}
-          {%-   if r.stdout | trim != want -%}
-          {%-     set _ = out.append('ci-staging get secrets in ' ~ r.item.0 ~ r.item.1 ~ ': ' ~ (r.stdout or r.stderr) ~ ', want ' ~ want) -%}
-          {%-   endif -%}
-          {%- endfor -%}
+          {%- set _ = out.extend(ci_access_failures) -%}
           {%- if nodes_raw.rc != 0 -%}
           {%-   set _ = out.append('kubectl get nodes failed: ' ~ nodes_raw.stderr) -%}
           {%- else -%}
