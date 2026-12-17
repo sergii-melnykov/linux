@@ -22,6 +22,7 @@ ci_runners:
     extra_valid_volumes:
       - lab-check-yarn
       - lab-check-cargo
+      - lab-check-build
   # Image builds, deploys, package publish. Holds the BuildKit client pair.
   - name: ci-vm-release
     user: release

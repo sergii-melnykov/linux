@@ -3,7 +3,12 @@ ci_buildkit_version: v0.35.2
 ci_buildkit_sha256: 4c4f173e211d644cc02b04f6af5701d570888edcc28509e2b2835fa1cff49b67
 ci_buildkit_url: "https://github.com/moby/buildkit/releases/download/{{ ci_buildkit_version }}/buildkit-{{ ci_buildkit_version }}.linux-amd64.tar.gz"
 # Cache limit and step parallelism (6 vCPU, 8 GiB shared with two runners).
-ci_buildkit_max_used_space: 25GB
+# The limit covers image layers and the cache mounts of every repository: cargo
+# registry, sccache, yarn cache, and one cargo target directory per project.
+ci_buildkit_max_used_space: 70GB
+# A layer no build has used for this long goes first when the cache is over the
+# limit. Cache mounts go only when removing those layers was not enough.
+ci_buildkit_layer_keep_duration: 72h
 ci_buildkit_max_parallelism: 3
 # CA and keys of the BuildKit TLS. Root only; the play copies the leaf pairs.
 ci_buildkit_pki: /etc/lab/ci/buildkit-pki

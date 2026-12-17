@@ -20,9 +20,18 @@ Two Gitea Act Runners on ci-vm, registered to organization `lab` by the ci play.
 
 - Each runner has its own rootless dockerd under its own user. Job containers get no Docker socket and are not privileged. An escape from a `lab-check` job reaches neither the release runner nor its later jobs.
 - A workflow that reads a secret runs that job on `lab-release`. A `lab-check` job reads no secret.
-- Images are built by rootless `buildkitd` under user `buildkit`, over TCP with mutual TLS. The release runner mounts the client certificate into its jobs. The check runner has none. BuildKit keeps at most 25 GiB of cache and runs at most three steps at once.
-- Caches of `lab-check` jobs (yarn, cargo) are Docker volumes of user `check`. They never reach BuildKit, so a feature branch cannot poison a release image through them.
-- Jobs run in `git.lab.local/lab/tool-ci-image:<version>@sha256:<digest>`, built from repository `lab/tool-ci-image`. Workflows name the image by digest, not by tag alone: `REGISTRY_TOKEN` can write packages of `lab`, so a tag could be pushed over. The runner pulls it with the read-only `pull` login in the Docker config of its user; job containers do not see that login. It brings node, yarn, rust, helm, kubectl, yq, buildx, gitleaks, and cargo-deny at pinned versions with checked downloads. Actions are pinned by commit sha.
+- Images are built by rootless `buildkitd` under user `buildkit`, over TCP with mutual TLS. The release runner mounts the client certificate into its jobs. The check runner has none. BuildKit keeps at most 70 GB of cache and runs at most three steps at once. Over that limit it first removes layers that no build has used for 72 hours, and cache mounts only after them.
+- Caches of `lab-check` jobs are Docker volumes of user `check`. They never reach BuildKit, so a feature branch cannot poison a release image through them. Every repository mounts them at the same paths:
+
+  | Volume | Path | Holds |
+  | --- | --- | --- |
+  | `lab-check-yarn` | `/cache/yarn` | `YARN_CACHE_FOLDER` |
+  | `lab-check-cargo` | `/cache/cargo` | `home/` is `CARGO_HOME`, `sccache/` is `SCCACHE_DIR`, `target/<repository>/` is `CARGO_TARGET_DIR` |
+  | `lab-check-build` | `/cache/build` | `jest/<repository>/`, the transform cache of jest |
+
+- Release builds keep their caches in BuildKit cache mounts. Four ids are the same in every repository, so a crate or a package is downloaded and a dependency is compiled once for all of them: `lab-cargo-registry`, `lab-cargo-git`, `lab-sccache`, `lab-yarn-cache`. A cargo target directory is one mount per project, `<project>-cargo-target`.
+- Rust release images are built in `git.lab.local/lab/tool-rust-build:<version>@sha256:<digest>`, the second image of repository `lab/tool-ci-image`: rust, mold, sccache, and the cargo configuration for `cargo.lab.local`.
+- Jobs run in `git.lab.local/lab/tool-ci-image:<version>@sha256:<digest>`, built from repository `lab/tool-ci-image`. Workflows name the image by digest, not by tag alone: `REGISTRY_TOKEN` can write packages of `lab`, so a tag could be pushed over. The runner pulls it with the read-only `pull` login in the Docker config of its user; job containers do not see that login. It brings node, yarn, rust, sccache, helm, kubectl, yq, buildx, gitleaks, and cargo-deny at pinned versions with checked downloads. Actions are pinned by commit sha.
 - No runner holds a kubeconfig. A deploy job reads one from a repository secret.
 - The runners, their dockerd, their job containers, and BuildKit reach the internet only through the proxy on infra-vm, see [network-security.md](network-security.md#egress-proxy).
 - A `lab-release` job runs no dependency code: no `yarn install`, `cargo build`, or package script in the job container. Such a job holds `REGISTRY_TOKEN` and the BuildKit client key, and a package script could leave a process behind that reads them. Code generation and installs that an image needs run inside BuildKit, as a stage or a bake target that the image targets read as a named context.

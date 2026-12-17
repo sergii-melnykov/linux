@@ -14,6 +14,13 @@ root = "{{ ci_home_root }}/buildkit/.local/share/buildkit"
   enabled = true
   gc = true
   max-parallelism = {{ ci_buildkit_max_parallelism }}
+  # Rules run in order. Over the limit, layers and build contexts that no build has
+  # used for {{ ci_buildkit_layer_keep_duration }} go first: a rebuild restores them from the cache mounts.
+  [[worker.oci.gcpolicy]]
+    filters = ["type==regular", "type==source.local", "type==source.git.checkout"]
+    keepDuration = "{{ ci_buildkit_layer_keep_duration }}"
+    maxUsedSpace = "{{ ci_buildkit_max_used_space }}"
+  # Still over the limit: anything goes, cache mounts included, least recently used first.
   [[worker.oci.gcpolicy]]
     all = true
     maxUsedSpace = "{{ ci_buildkit_max_used_space }}"
