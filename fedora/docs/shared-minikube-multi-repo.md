@@ -10,7 +10,7 @@
 | ----- | ---- | ------------- |
 | Cluster | Minikube (docker driver, Docker as container runtime), fixed subnet `192.168.49.0/24`. No registry: Tilt builds the dev images in the Docker of the node and the pods take them from there | `scripts/dev/ensure-minikube.sh` |
 | Lab access of the node | lab CA in `~/.minikube/certs` (the node trusts `zot.lab.local`); the lab firewall accepts the subnet above to infra-vm on tcp/443 (`lab/spec/network-security.md`). The script warns when the node does not reach `zot.lab.local` | `scripts/dev/ensure-minikube.sh`, `lab/ansible/roles/host/libvirt/files/allow-forward.sh` |
-| Disk | every run removes untagged image layers in the node and build cache above 10 GB (`NODE_BUILD_CACHE_MAX`). Tilt drops old image tags (`docker_prune_settings` in the Tilt module). Host Docker: 20 GB build cache limit in `daemon.json` (`scripts/setup/12_docker.sh`) | `scripts/dev/ensure-minikube.sh` |
+| Disk | every run removes untagged image layers in the node and build cache above 20 GB (`NODE_BUILD_CACHE_MAX`). Tilt drops old image tags (`docker_prune_settings` in the Tilt module). Host Docker: 20 GB build cache limit in `daemon.json` (`scripts/setup/12_docker.sh`) | `scripts/dev/ensure-minikube.sh` |
 | Addons | `ingress`, `metrics-server`, `storage-provisioner`, `default-storageclass`, ingress admission webhook CA fix | `scripts/dev/lib/minikube-addons.sh` |
 | TLS | cert-manager + **`dev-mkcert`** (mkcert CA) or **`dev-selfsigned`** fallback + trust-manager Bundle | `scripts/dev/lib/platform-*.sh` |
 | Operators | CloudNativePG (`cnpg-system`), `plugin-barman-cloud` | `scripts/dev/lib/platform-operators.sh` |

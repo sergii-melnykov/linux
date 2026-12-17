@@ -13,7 +13,7 @@ CLUSTER_NAME="${CLUSTER_NAME:-minikube}"
 MINIKUBE_SUBNET="${MINIKUBE_SUBNET:-192.168.49.0}"
 LAB_ROOT_CA="${LAB_ROOT_CA:-${HOME}/.local/share/lab/tls/rootCA.pem}"
 # Build cache the Docker of the node may keep; every run prunes what is above it.
-NODE_BUILD_CACHE_MAX="${NODE_BUILD_CACHE_MAX:-10GB}"
+NODE_BUILD_CACHE_MAX="${NODE_BUILD_CACHE_MAX:-20GB}"
 
 SCRIPT_DIR="$(CDPATH= builtin cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/colors.sh
